@@ -1,5 +1,6 @@
 package soft.divan.financemanager.core.data.util.safeCall
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
@@ -41,6 +42,7 @@ suspend fun <T : Any?> safeDbCall(
                 DomainResult.Success(result)
             },
             onFailure = { error ->
+                if (error is CancellationException) throw error
                 errorLogger.recordError(error)
                 DomainResult.Failure(DataError.LocalDb(error).toDomainError())
             }

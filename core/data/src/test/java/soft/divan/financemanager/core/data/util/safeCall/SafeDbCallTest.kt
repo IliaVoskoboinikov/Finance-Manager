@@ -2,6 +2,7 @@ package soft.divan.financemanager.core.data.util.safeCall
 
 import io.mockk.mockk
 import io.mockk.verify
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.toList
@@ -106,5 +107,18 @@ class SafeDbCallTest {
         }.toList()
 
         assertThat(emissions).isEmpty()
+    }
+
+    @Test
+    fun `safeDbCall rethrows CancellationException without logging`() = runTest {
+        val cancellation = CancellationException("cancelled")
+
+        val thrown = runCatching {
+            safeDbCall(errorLogger, EmptyCoroutineContext) { throw cancellation }
+        }.exceptionOrNull()
+
+        assertThat(thrown).isSameAs(cancellation)
+        verify(exactly = 0) { errorLogger.recordError(any<Throwable>()) }
+        verify(exactly = 0) { errorLogger.recordError(any<String>()) }
     }
 }
