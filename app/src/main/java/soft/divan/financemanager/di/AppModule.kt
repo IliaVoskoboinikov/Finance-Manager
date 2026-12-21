@@ -13,6 +13,7 @@ import kotlinx.coroutines.SupervisorJob
 import soft.divan.common.di.ApplicationScope
 import soft.divan.common.di.IoDispatcher
 import soft.divan.common.di.MainImmediateDispatcher
+import soft.divan.financemanager.core.loggingerror.ErrorLogger
 import javax.inject.Singleton
 
 @Module
@@ -41,8 +42,12 @@ object AppModule {
 
     @Provides
     @Singleton
-    fun provideAppCoroutineExceptionHandler(): CoroutineExceptionHandler =
+    fun provideAppCoroutineExceptionHandler(errorLogger: ErrorLogger): CoroutineExceptionHandler =
         CoroutineExceptionHandler { _, throwable ->
-            Log.e("AppCoroutineException", "Unhandled exception: ${throwable.message}", throwable)
+            runCatching {
+                errorLogger.recordError(throwable, "Unhandled application coroutine exception")
+            }.onFailure {
+                Log.e("AppCoroutineException", "Failed to report application coroutine exception")
+            }
         }
 }

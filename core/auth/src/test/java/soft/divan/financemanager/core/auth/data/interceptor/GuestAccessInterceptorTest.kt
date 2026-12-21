@@ -73,24 +73,26 @@ class GuestAccessInterceptorTest {
     @Test
     fun `intercept should throw GuestModeNetworkBlockedException when status is GUEST`() {
         // Given
-        val request = Request.Builder().url("https://api.example.com").build()
+        val request = Request.Builder().url("https://api.example.com/private?token=secret").build()
         every { chain.request() } returns request
         every { authStateProvider.currentStatus() } returns AuthStatus.GUEST
 
         // When / Then
         assertThatThrownBy { interceptor.intercept(chain) }
             .isInstanceOf(GuestModeNetworkBlockedException::class.java)
+        io.mockk.verify(exactly = 1) { Log.w("NetworkSafety", "Request blocked: Guest mode is active") }
     }
 
     @Test
     fun `intercept should throw UnauthorizedNetworkBlockedException when status is UNAUTHORIZED`() {
         // Given
-        val request = Request.Builder().url("https://api.example.com").build()
+        val request = Request.Builder().url("https://api.example.com/private?token=secret").build()
         every { chain.request() } returns request
         every { authStateProvider.currentStatus() } returns AuthStatus.UNAUTHORIZED
 
         // When / Then
         assertThatThrownBy { interceptor.intercept(chain) }
             .isInstanceOf(UnauthorizedNetworkBlockedException::class.java)
+        io.mockk.verify(exactly = 1) { Log.e("NetworkSafety", "Request blocked: User is UNAUTHORIZED") }
     }
 }

@@ -9,6 +9,7 @@
   граф: внедряет `FeatureApi` всех фич через Hilt и вызывает их `registerGraph(...)`,
   так что фичи не ссылаются на экраны друг друга напрямую.
 - `di/` — app-уровневая DI-конфигурация (`AppModule`, сборка графа фич).
+  Ошибки корутин в `ApplicationScope` передаются в `ErrorLogger` с фиксированным описанием.
 - Тема на старте: окно `Theme.FinanceManager` (DayNight, фон из `values`/`values-night`
   `colors.xml`), `MainActivity` не рисует контент, пока не прочитан режим темы, передаёт его
   системе через `UiModeManager.setApplicationNightMode` (API 31+, системный сплэш в нужной

@@ -18,7 +18,7 @@ import soft.divan.financemanager.core.logging_error.BuildConfig
  * Crashlytics у всех таких записей — `RedactedException`; исходный — в её тексте и в ключе
  * события `original_type`.
  *
- * Фатальные краши сюда не попадают: их отправляет собственный обработчик Crashlytics, с текстом.
+ * Фатальные исключения обрабатываются отдельно через [installFatalErrorRedaction].
  *
  * Если `FirebaseApp` не поднят (сборка без `google-services.json`: свежий клон, PR из форка),
  * ошибки пишутся только в logcat — приложение работает и без Firebase.

@@ -73,8 +73,10 @@
     is logcat-only in debug. Strings handed to `ErrorLogger` go out as is, so never build them from
     `throwable.message` or server text (e.g. the HTTP reason phrase) — use the type
     (`javaClass.simpleName`), ids and codes. This covers strings that reach it indirectly too,
-    e.g. the outbox `reason` (`OutboxCallOutcome`). Fatal crashes bypass `ErrorLogger`: the
-    Crashlytics handler sends them with their text.
+    e.g. the outbox `reason` (`OutboxCallOutcome`). In release, `App.onCreate` installs
+    `installFatalErrorRedaction()` to pass sanitized JVM exceptions to the previous default
+    handler. This does not cover earlier startup failures, native crashes or thread handlers
+    that bypass the default handler.
 *   Money parsing goes through `BigDecimalTypeAdapter` (`core:network`): a malformed amount
     becomes `JsonSyntaxException("Malformed decimal at <json path>")`, without the value and
     without the `NumberFormatException` cause. On Android 8–11 (Harmony `java.math`)

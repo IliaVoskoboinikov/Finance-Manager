@@ -13,6 +13,7 @@ The `core:auth` module handles authentication and session management for the app
 - **Data Layer**: Implements `TokenLocalDataSource` and `SessionLocalDataSource` using DataStore.
 - **Domain Layer**: Defines `AuthStatus`, `SessionState` and `GetAuthStatusUseCase`.
 - **Infrastructure**: Provides `TokenAuthenticator` and `GuestAccessInterceptor` for network safety and automatic token renewal.
+  Blocked requests are logged without URLs, headers or query parameters.
 
 ## Dependencies
 - `:core:common`
