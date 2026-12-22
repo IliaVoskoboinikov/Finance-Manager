@@ -10,7 +10,12 @@ sealed interface TransactionUiState {
         val transaction: TransactionUi,
         val categories: List<CategoryUi>,
         val accounts: List<AccountUi>
-    ) : TransactionUiState
+    ) : TransactionUiState {
+        /** Готова ли операция к сохранению с выбранными счётом и категорией. */
+        val isSaveEnabled: Boolean
+            get() = accounts.any { it.id == transaction.accountId } &&
+                categories.any { it.id == transaction.category.id }
+    }
 
     /**
      * Новую операцию не из чего собрать: нет счёта или категории нужного типа.

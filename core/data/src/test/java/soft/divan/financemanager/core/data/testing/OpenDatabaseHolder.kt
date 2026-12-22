@@ -13,6 +13,7 @@ import soft.divan.financemanager.core.database.dao.TransactionDao
 import soft.divan.financemanager.core.database.db.FinanceManagerDatabase
 import soft.divan.financemanager.core.database.holder.DatabaseHolder
 import soft.divan.financemanager.core.database.holder.DatabaseState
+import soft.divan.financemanager.core.database.holder.DataGenerationGuard
 
 /**
  * Холдер, у которого база всегда открыта, — для тестов логики данных, а не жизненного цикла
@@ -34,6 +35,8 @@ class OpenDatabaseHolder(private val database: FinanceManagerDatabase) : Databas
     override fun <T> observe(block: (FinanceManagerDatabase) -> Flow<T>): Flow<T> = block(database)
 
     override suspend fun <T> bindToCurrentData(block: suspend () -> T): T = block()
+
+    override fun captureDataGeneration(): DataGenerationGuard = this
 }
 
 /** База-заглушка, отдающая переданные DAO, — для тестов источников данных с моками DAO. */

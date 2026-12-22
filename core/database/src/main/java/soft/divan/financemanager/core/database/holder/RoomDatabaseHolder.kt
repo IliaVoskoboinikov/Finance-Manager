@@ -95,7 +95,11 @@ class RoomDatabaseHolder(
         lifecycle.withLock {
             // До закрытия: привязанная работа не должна получить аренду ни у старой базы, пока та
             // закрывается, ни у новой. Идущие аренды доработают на старой — её файл удаляется
-            synchronized(leaseLock) { generation++ }
+            synchronized(leaseLock) {
+                generation++
+                available.value = null
+                if (opened != null) _state.value = DatabaseState.CLOSING
+            }
             try {
                 closeLocked()
             } finally {
@@ -115,15 +119,31 @@ class RoomDatabaseHolder(
         return try {
             withContext(lease) { block(lease.database) }
         } finally {
-            release(lease)
+            lease.active = false
+            activeLeases.update { it - 1 }
         }
     }
 
     override suspend fun <T> bindToCurrentData(block: suspend () -> T): T {
         val outer = currentCoroutineContext()[DataGeneration]
         if (outer != null && outer.holder === this) return block()
-        val current = synchronized(leaseLock) { generation }
-        return withContext(DataGeneration(this, current)) { block() }
+        return captureDataGeneration().bindToCurrentData(block)
+    }
+
+    override fun captureDataGeneration(): DataGenerationGuard {
+        val boundGeneration = synchronized(leaseLock) { generation }
+        return object : DataGenerationGuard {
+            override suspend fun <T> bindToCurrentData(block: suspend () -> T): T {
+                val outer = currentCoroutineContext()[DataGeneration]
+                if (outer != null && outer.holder === this@RoomDatabaseHolder) {
+                    if (outer.value != boundGeneration) throw StaleDataException()
+                    return block()
+                }
+                return withContext(DataGeneration(this@RoomDatabaseHolder, boundGeneration)) {
+                    block()
+                }
+            }
+        }
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -158,11 +178,6 @@ class RoomDatabaseHolder(
             activeLeases.update { it + 1 }
             DatabaseLease(this, database)
         }
-    }
-
-    private fun release(lease: DatabaseLease) {
-        lease.active = false
-        activeLeases.update { it - 1 }
     }
 
     /**

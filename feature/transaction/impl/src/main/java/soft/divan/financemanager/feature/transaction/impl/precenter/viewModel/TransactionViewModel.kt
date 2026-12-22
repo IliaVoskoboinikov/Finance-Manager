@@ -1,5 +1,6 @@
 package soft.divan.financemanager.feature.transaction.impl.precenter.viewModel
 
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.assisted.Assisted
@@ -8,23 +9,26 @@ import dagger.assisted.AssistedInject
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.onStart
-import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import soft.divan.financemanager.core.data.util.generateUUID
+import soft.divan.financemanager.core.domain.error.DomainError
 import soft.divan.financemanager.core.domain.model.Account
 import soft.divan.financemanager.core.domain.model.Category
-import soft.divan.financemanager.core.domain.model.Const.DEFAULT_STOP_TIMEOUT_MS
+import soft.divan.financemanager.core.domain.model.FormDraft
+import soft.divan.financemanager.core.domain.model.Transaction
 import soft.divan.financemanager.core.domain.model.TransactionType
+import soft.divan.financemanager.core.domain.repository.FormDraftRepository
 import soft.divan.financemanager.core.domain.result.DomainResult
 import soft.divan.financemanager.core.domain.result.fold
 import soft.divan.financemanager.core.domain.result.onSuccess
@@ -51,6 +55,7 @@ import soft.divan.financemanager.feature.transaction.impl.precenter.model.Transa
 import soft.divan.financemanager.feature.transaction.impl.precenter.model.TransactionUi
 import soft.divan.financemanager.feature.transaction.impl.precenter.model.TransactionUiState
 import java.time.Clock
+import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
 
@@ -67,6 +72,8 @@ class TransactionViewModel @AssistedInject constructor(
     private val hapticsManager: HapticsManager,
     private val soundPlayer: SoundPlayer,
     private val clock: Clock,
+    savedStateHandle: SavedStateHandle,
+    private val drafts: FormDraftRepository,
     @Assisted private val isIncome: Boolean,
     @Assisted private val transactionId: String?
 ) : ViewModel() {
@@ -78,19 +85,23 @@ class TransactionViewModel @AssistedInject constructor(
     }
 
     private val _uiState = MutableStateFlow<TransactionUiState>(TransactionUiState.Loading)
-    val uiState: StateFlow<TransactionUiState> = _uiState.onStart { load() }
-        .stateIn(
-            viewModelScope,
-            SharingStarted.WhileSubscribed(DEFAULT_STOP_TIMEOUT_MS),
-            TransactionUiState.Loading
-        )
+    val uiState: StateFlow<TransactionUiState> = _uiState.asStateFlow()
 
-    private val _eventFlow = MutableSharedFlow<TransactionEvent>()
-    val eventFlow = _eventFlow.asSharedFlow()
+    private val events = Channel<TransactionEvent>(Channel.BUFFERED)
+    private val completion = MutableStateFlow<TransactionEvent?>(null)
+    val eventFlow = merge(events.receiveAsFlow(), completion.filterNotNull())
 
     private var transactionUi: TransactionUi? = null
+    private var storedFields: FormDraft.Transaction? = null
+    private var restoredEdits: FormDraft.Transaction? = null
+    private var dateEdit: LocalDate? = null
+    private var timeEdit: LocalTime? = null
     private var categories: List<CategoryUi> = emptyList()
     private var accounts: List<AccountUi> = emptyList()
+    private val draftId = savedStateHandle.get<String>(DRAFT_ID_KEY)
+        ?: generateUUID().also { savedStateHandle[DRAFT_ID_KEY] = it }
+    private var draftJob: Job? = null
+    private var hasDraftWriteError = false
 
     /** Идущая загрузка: в пустом состоянии она продолжает слушать БД. */
     private var loadJob: Job? = null
@@ -124,16 +135,32 @@ class TransactionViewModel @AssistedInject constructor(
     /**
      * Загружает счета и категории и собирает форму. Для новой операции без счёта или категории
      * показывает [TransactionUiState.Empty] и продолжает слушать БД, пока данные не появятся.
-     * Повторный вызов отменяет предыдущую загрузку.
+     * Уже загруженная форма остаётся в ViewModel при повторном показе экрана.
      */
     fun load() {
-        loadJob?.cancel()
+        if (transactionUi != null) {
+            if (hasDraftWriteError && canWrite()) persistDraft()
+            return
+        }
+        if (loadJob?.isActive == true || isWriteCompleted) return
         loadJob = viewModelScope.launch {
             _uiState.update { TransactionUiState.Loading }
+            val stored = drafts.read(draftId)
+            if (stored is DomainResult.Failure) {
+                showLoadError()
+                return@launch
+            }
+            val saved = (stored as DomainResult.Success).data
+            if (saved == FormDraft.Completed) {
+                isWriteCompleted = true
+                completion.value = TransactionEvent.TransactionSaved
+                return@launch
+            }
+            val draft = saved as? FormDraft.Transaction
             // takeWhile, а не first { }: тот бросает исключение, если поток кончится пустым
             combine(getCategoriesUseCase(isIncome), getAccountsUseCase(), ::Pair)
                 .takeWhile { (categoriesResult, accountsResult) ->
-                    !applyLoaded(categoriesResult, accountsResult)
+                    !applyLoaded(categoriesResult, accountsResult, draft)
                 }
                 .collect()
         }
@@ -145,35 +172,42 @@ class TransactionViewModel @AssistedInject constructor(
      */
     private suspend fun applyLoaded(
         categoriesResult: DomainResult<List<Category>>,
-        accountsResult: DomainResult<List<Account>>
+        accountsResult: DomainResult<List<Account>>,
+        draft: FormDraft.Transaction?
     ): Boolean {
         if (categoriesResult !is DomainResult.Success || accountsResult !is DomainResult.Success) {
-            _uiState.update { TransactionUiState.Error(R.string.error_load_transaction) }
-            return true
+            val initialLoad = transactionUi == null
+            if (initialLoad) showLoadError()
+            return initialLoad
         }
 
+        val current = transactionUi
+        val archived = accounts.firstOrNull { it.archived && it.id == current?.accountId }
         categories = categoriesResult.data.map { it.toUi() }
         accounts = accountsResult.data.map { it.toUi() }
+        return if (current != null) {
+            refreshFormChoices(current, archived)
+        } else {
+            when (mode) {
+                is TransactionMode.Create -> applyLoadedForCreate(draft)
 
-        return when (mode) {
-            is TransactionMode.Create -> applyLoadedForCreate()
-
-            is TransactionMode.Edit -> {
-                initForEdit(mode.id)
-                true
+                is TransactionMode.Edit -> {
+                    initForEdit(mode.id, draft?.takeIf { it.recordId == mode.id })
+                    transactionUi == null || canSave()
+                }
             }
         }
     }
 
     /** Собирает новую операцию или, если не хватает данных, показывает пустое состояние. */
-    private fun applyLoadedForCreate(): Boolean {
+    private fun applyLoadedForCreate(draft: FormDraft.Transaction?): Boolean {
         val emptyReason = emptyReason()
-        if (emptyReason != null) {
+        if (draft == null && emptyReason != null) {
             _uiState.update { TransactionUiState.Empty(emptyReason) }
-        } else {
-            initForCreate()
+            return false
         }
-        return emptyReason == null
+        initForCreate(draft)
+        return canSave()
     }
 
     /** Счёт важнее категорий: его пользователь может создать сам, прямо с этого экрана. */
@@ -183,48 +217,95 @@ class TransactionViewModel @AssistedInject constructor(
         else -> null
     }
 
-    private fun initForCreate() {
+    private fun initForCreate(draft: FormDraft.Transaction?) {
         val now = clock.instant()
-        val account = accounts.first()
-        val category = categories.first()
+        val accountId = draft?.accountId ?: accounts.firstOrNull()?.id.orEmpty()
+        val categoryId = draft?.categoryId ?: categories.firstOrNull()?.id.orEmpty()
+        val account = accounts.firstOrNull { it.id == accountId }
 
         transactionUi = TransactionUi(
-            id = generateUUID(),
-            accountId = account.id,
-            category = category,
-            amount = "0",
-            transactionDate = now,
-            createdAt = now,
-            updatedAt = now,
-            currencyId = account.currencyId,
-            comment = "",
+            id = draft?.recordId ?: generateUUID(),
+            accountId = accountId,
+            category = findCategory(categoryId),
+            amount = draft?.amount ?: "0",
+            transactionDate = draft?.transactionDate ?: now,
+            createdAt = draft?.createdAt ?: now,
+            updatedAt = draft?.createdAt ?: now,
+            currencyId = account?.currencyId.orEmpty(),
+            comment = draft?.comment.orEmpty(),
             mode = TransactionMode.Create,
             targetAccountLocalId = null,
             type = if (isIncome) TransactionType.INCOME else TransactionType.EXPENSE
         )
 
         publishSuccess()
+        if (draft == null) persistDraft()
     }
 
-    private suspend fun initForEdit(id: String) {
+    private suspend fun initForEdit(id: String, draft: FormDraft.Transaction?) {
         getTransactionUseCase(id).fold(
             onSuccess = { domainTransaction ->
-                val category = categories.firstOrNull { it.id == domainTransaction.categoryId }
-                if (category == null) {
-                    _uiState.update { TransactionUiState.Error(R.string.error_load_transaction) }
+                val categoryId = draft?.categoryId ?: domainTransaction.categoryId
+                if (draft == null && categories.none { it.id == categoryId }) {
+                    showLoadError()
                     return@fold
                 }
 
-                transactionUi = domainTransaction.toUi(category)
-                resolveArchivedAccountIfNeeded()
+                val stored = domainTransaction.toUi(findCategory(categoryId))
+                storedFields = stored.toDraft().copy(categoryId = domainTransaction.categoryId)
+                restoredEdits = draft
+                dateEdit = draft?.date
+                timeEdit = draft?.time
+                transactionUi = if (draft == null) stored else restoreDraft(stored, draft)
+                if (draft?.accountId == null || draft.accountId == stored.accountId) {
+                    resolveArchivedAccountIfNeeded()
+                }
                 publishSuccess()
             },
-            onFailure = {
-                _uiState.update {
-                    TransactionUiState.Error(R.string.error_load_transaction)
-                }
-            }
+            onFailure = { showLoadError() }
         )
+    }
+
+    private fun restoreDraft(stored: TransactionUi, draft: FormDraft.Transaction): TransactionUi {
+        val accountId = draft.accountId ?: stored.accountId
+        val currencyId = if (accountId == stored.accountId) {
+            draft.currencyId ?: stored.currencyId
+        } else {
+            accounts.firstOrNull { it.id == accountId }?.currencyId.orEmpty()
+        }
+        return stored.copy(
+            accountId = accountId,
+            currencyId = currencyId,
+            amount = draft.amount ?: stored.amount,
+            transactionDate = draft.applyDateTime(stored.transactionDate),
+            comment = draft.comment ?: stored.comment
+        )
+    }
+
+    private fun refreshFormChoices(current: TransactionUi, archived: AccountUi?): Boolean {
+        if (isWriteCompleted || writeJob?.isActive == true) return isWriteCompleted
+        if (archived != null && accounts.none { it.id == archived.id }) {
+            accounts = accounts + archived
+        }
+        val account = accounts.firstOrNull { it.id == current.accountId }
+        val currencyId = if (current.accountId == storedFields?.accountId) {
+            current.currencyId
+        } else {
+            account?.currencyId ?: current.currencyId
+        }
+        transactionUi = current.copy(
+            category = findCategory(current.category.id),
+            currencyId = currencyId
+        )
+        publishSuccess()
+        return canSave()
+    }
+
+    private fun findCategory(id: String): CategoryUi =
+        categories.firstOrNull { it.id == id } ?: CategoryUi(id = id, name = "", emoji = "")
+
+    private fun showLoadError() {
+        _uiState.update { TransactionUiState.Error(R.string.error_load_transaction) }
     }
 
     /**
@@ -246,21 +327,33 @@ class TransactionViewModel @AssistedInject constructor(
      * Вызывается с главного потока, поэтому проверка и запуск не гоняются между собой.
      */
     private fun launchWrite(block: suspend CoroutineScope.() -> Unit) {
-        if (isWriteCompleted || writeJob?.isActive == true) return
+        if (!canWrite()) return
         writeJob = viewModelScope.launch(block = block)
     }
 
     fun save() {
+        if (!canSave()) return
         launchWrite {
             val current = transactionUi ?: return@launchWrite
 
             _uiState.update { TransactionUiState.Loading }
 
-            val updated = current.copy(updatedAt = clock.instant()).toDomain()
+            draftJob?.join()
+            val result = drafts.complete(draftId) {
+                val updatedAt = clock.instant()
+                when (mode) {
+                    is TransactionMode.Create -> {
+                        createTransactionAndUpdateAccountUseCase(
+                            current.copy(updatedAt = updatedAt).toDomain()
+                        )
+                    }
 
-            val result = when (mode) {
-                is TransactionMode.Create -> createTransactionAndUpdateAccountUseCase(updated)
-                is TransactionMode.Edit -> updateTransactionAndUpdateAccountUseCase(updated)
+                    is TransactionMode.Edit -> saveEdit(
+                        mode.id,
+                        current.toEditedDraft(),
+                        updatedAt
+                    )
+                }
             }
 
             result.fold(
@@ -268,29 +361,41 @@ class TransactionViewModel @AssistedInject constructor(
                     isWriteCompleted = true
                     hapticsManager.perform(HapticType.SUCCESS)
                     soundPlayer.play(SoundType.COIN)
-                    _eventFlow.emit(TransactionEvent.TransactionSaved)
+                    completion.value = TransactionEvent.TransactionSaved
                 },
                 onFailure = {
                     hapticsManager.perform(HapticType.ERROR)
-                    _eventFlow.emit(TransactionEvent.ShowError(R.string.error_save))
                     publishSuccess()
+                    events.send(TransactionEvent.ShowError(R.string.error_save))
                 }
             )
         }
     }
 
+    private suspend fun saveEdit(
+        id: String,
+        edits: FormDraft.Transaction,
+        updatedAt: Instant
+    ): DomainResult<Unit> = getTransactionUseCase(id).fold(
+        onSuccess = { stored ->
+            updateTransactionAndUpdateAccountUseCase(edits.applyTo(stored, updatedAt))
+        },
+        onFailure = { DomainResult.Failure(it) }
+    )
+
     fun updateComment(comment: String) {
-        transactionUi = transactionUi?.copy(comment = comment)
-        publishSuccess()
+        updateDraft { it.copy(comment = comment) }
     }
 
     /** Переносит операцию на дату [date]; время суток с секундами не меняется. */
     fun updateDate(date: LocalDate) {
-        val current = transactionUi ?: return
-        transactionUi = current.copy(
-            transactionDate = UiDateFormatter.withDate(current.transactionDate, date)
-        )
-        publishSuccess()
+        val baseline = storedFields
+        if (baseline == null) {
+            updateDraft { it.copy(transactionDate = UiDateFormatter.withDate(it.transactionDate, date)) }
+        } else if (canWrite()) {
+            dateEdit = date.takeUnless { it == baseline.date }
+            updateEditDateTime(baseline)
+        }
     }
 
     /**
@@ -304,10 +409,23 @@ class TransactionViewModel @AssistedInject constructor(
         val currentTime = UiDateFormatter.toLocalDateTime(current.transactionDate)
         if (time.hour == currentTime.hour && time.minute == currentTime.minute) return
 
+        val baseline = storedFields
+        if (baseline == null) {
+            updateDraft { it.copy(transactionDate = UiDateFormatter.withTime(it.transactionDate, time)) }
+        } else if (canWrite()) {
+            timeEdit = time.takeUnless { it == baseline.time }
+            updateEditDateTime(baseline)
+        }
+    }
+
+    private fun updateEditDateTime(baseline: FormDraft.Transaction) {
+        val storedDateTime = baseline.transactionDate ?: return
+        val current = transactionUi ?: return
         transactionUi = current.copy(
-            transactionDate = UiDateFormatter.withTime(current.transactionDate, time)
+            transactionDate = applyDateTime(storedDateTime, dateEdit, timeEdit)
         )
         publishSuccess()
+        persistDraft()
     }
 
     fun onAmountInputChanged(input: String) {
@@ -320,22 +438,67 @@ class TransactionViewModel @AssistedInject constructor(
             else -> return
         }
 
-        transactionUi = transactionUi?.copy(amount = newAmount)
-        publishSuccess()
+        updateDraft { it.copy(amount = newAmount) }
     }
 
     fun updateCategory(category: CategoryUi) {
-        transactionUi = transactionUi?.copy(category = category)
-        publishSuccess()
+        updateDraft { it.copy(category = category) }
     }
 
     fun updateAccount(account: AccountUi) {
-        transactionUi = transactionUi?.copy(
-            accountId = account.id,
-            currencyId = account.currencyId
-        )
-        publishSuccess()
+        updateDraft { it.copy(accountId = account.id, currencyId = account.currencyId) }
     }
+
+    private fun updateDraft(transform: (TransactionUi) -> TransactionUi) {
+        val current = transactionUi ?: return
+        if (!canWrite()) return
+        val updated = transform(current)
+        if (updated != current) {
+            restoredEdits = restoredEdits?.let { edits ->
+                edits.copy(
+                    amount = edits.amount.takeIf { updated.amount == current.amount },
+                    accountId = edits.accountId.takeIf { updated.accountId == current.accountId },
+                    categoryId = edits.categoryId.takeIf { updated.category.id == current.category.id },
+                    currencyId = edits.currencyId.takeIf {
+                        updated.accountId == current.accountId &&
+                            updated.currencyId == current.currencyId
+                    },
+                    comment = edits.comment.takeIf { updated.comment == current.comment }
+                )
+            }
+            transactionUi = updated
+            publishSuccess()
+            persistDraft()
+        }
+    }
+
+    private fun persistDraft() {
+        val current = transactionUi ?: return
+        val draft = current.toEditedDraft()
+        draftJob?.cancel()
+        draftJob = viewModelScope.launch {
+            drafts.write(draftId, draft).fold(
+                onSuccess = { hasDraftWriteError = false },
+                onFailure = {
+                    if (!hasDraftWriteError && it != DomainError.NoData) {
+                        events.trySend(TransactionEvent.ShowError(R.string.error_save_draft))
+                        hasDraftWriteError = true
+                    }
+                }
+            )
+        }
+    }
+
+    private fun canWrite(): Boolean =
+        _uiState.value is TransactionUiState.Success && !isWriteCompleted && writeJob?.isActive != true
+
+    private fun TransactionUi.toEditedDraft() = toDraft(storedFields, restoredEdits).copy(
+        date = dateEdit,
+        time = timeEdit
+    )
+
+    private fun canSave(): Boolean =
+        (_uiState.value as? TransactionUiState.Success)?.isSaveEnabled == true
 
     /**
      * Удаляет открытую операцию по id из [mode]: правки формы в удаление не попадают, use case
@@ -344,18 +507,69 @@ class TransactionViewModel @AssistedInject constructor(
     fun delete() {
         val editMode = mode as? TransactionMode.Edit ?: return
         launchWrite {
-            deleteTransactionAndUpdateAccountUseCase(editMode.id).fold(
+            draftJob?.join()
+            drafts.complete(draftId) { deleteTransactionAndUpdateAccountUseCase(editMode.id) }.fold(
                 onSuccess = {
                     isWriteCompleted = true
                     hapticsManager.perform(HapticType.SUCCESS)
-                    _eventFlow.emit(TransactionEvent.TransactionDeleted)
+                    completion.value = TransactionEvent.TransactionDeleted
                 },
                 onFailure = {
                     hapticsManager.perform(HapticType.ERROR)
-                    _eventFlow.emit(TransactionEvent.ShowError(R.string.fail_delete_transaction))
                     publishSuccess()
+                    events.send(TransactionEvent.ShowError(R.string.fail_delete_transaction))
                 }
             )
         }
     }
+
+    override fun onCleared() {
+        if (!isWriteCompleted) drafts.discardOnExit(draftId)
+        super.onCleared()
+    }
+
+    internal companion object {
+        const val DRAFT_ID_KEY = "formDraftId"
+    }
+}
+
+private fun TransactionUi.toDraft(
+    stored: FormDraft.Transaction? = null,
+    restored: FormDraft.Transaction? = null
+) = FormDraft.Transaction(
+    recordId = id,
+    createdAt = createdAt,
+    amount = amount.takeUnless { it == stored?.amount && restored?.amount == null },
+    accountId = accountId.takeUnless { it == stored?.accountId && restored?.accountId == null },
+    categoryId = category.id.takeUnless { it == stored?.categoryId && restored?.categoryId == null },
+    currencyId = currencyId.takeUnless {
+        stored != null && accountId == stored.accountId && it == stored.currencyId &&
+            restored?.accountId == null && restored?.currencyId == null
+    },
+    date = UiDateFormatter.toLocalDateTime(transactionDate).toLocalDate()
+        .takeUnless { it == stored?.date },
+    time = UiDateFormatter.toLocalDateTime(transactionDate).toLocalTime()
+        .takeUnless { it == stored?.time },
+    comment = comment.takeUnless { it == stored?.comment && restored?.comment == null },
+    transactionDate = transactionDate.takeIf { stored == null }
+)
+
+private fun FormDraft.Transaction.applyDateTime(stored: Instant): Instant =
+    applyDateTime(stored, date, time)
+
+private fun applyDateTime(stored: Instant, date: LocalDate?, time: LocalTime?): Instant {
+    val withDate = date?.let { UiDateFormatter.withDate(stored, it) } ?: stored
+    return time?.let { UiDateFormatter.withTime(withDate, it) } ?: withDate
+}
+
+private fun FormDraft.Transaction.applyTo(stored: Transaction, updatedAt: Instant): Transaction {
+    return stored.copy(
+        accountLocalId = accountId ?: stored.accountLocalId,
+        categoryId = categoryId ?: stored.categoryId,
+        currencyId = currencyId ?: stored.currencyId,
+        amount = amount?.toBigDecimal() ?: stored.amount,
+        transactionDate = applyDateTime(stored.transactionDate),
+        comment = comment ?: stored.comment,
+        updatedAt = updatedAt
+    )
 }

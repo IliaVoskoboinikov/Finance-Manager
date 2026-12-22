@@ -87,7 +87,8 @@ private fun AccountScreenPreview() {
                 onUpdateBalance = { },
                 onUpdateCurrency = { },
                 onSave = { },
-                onDelete = { }
+                onDelete = { },
+                onRetry = { }
             ),
             snackbarHostState = remember { SnackbarHostState() }
         )
@@ -118,7 +119,8 @@ fun AccountScreenScreen(
     val resources = LocalResources.current
     val currentOnNavigateBack by rememberUpdatedState(onNavigateBack)
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(viewModel) {
+        viewModel.loadAccount()
         viewModel.eventFlow.collect { event ->
             when (event) {
                 is AccountEvent.Saved -> currentOnNavigateBack()
@@ -143,7 +145,8 @@ fun AccountScreenScreen(
             onUpdateBalance = viewModel::onBalanceInputChanged,
             onUpdateCurrency = viewModel::updateCurrency,
             onSave = viewModel::createAccount,
-            onDelete = viewModel::delete
+            onDelete = viewModel::delete,
+            onRetry = viewModel::loadAccount
         ),
         snackbarHostState = snackbarHostState
     )
@@ -175,7 +178,7 @@ fun AccountContent(
     ) { paddingValues ->
         Box(modifier = Modifier.padding(paddingValues)) {
             when (uiState) {
-                is AccountUiState.Error -> ErrorContent(onClick = actions.onSave)
+                is AccountUiState.Error -> ErrorContent(onClick = actions.onRetry)
 
                 is AccountUiState.Loading -> LoadingProgressBar()
 

@@ -47,6 +47,12 @@ Pull счетов и транзакций сериализован: паралл
 выхода с очисткой, в новую базу не пишется.
 Дизайн — [docs/encryption.md](../../docs/encryption.md).
 
+## Черновики форм
+
+`FormDraftRepositoryImpl` хранит ввод через `DatabaseHolder` в SQLCipher.
+`TransactionRunner` фиксирует изменение записи и замену её черновика меткой завершения одной
+транзакцией. Подробнее в [описании черновиков](../../docs/form-drafts.md).
+
 ## Module dependency graph
 
 <!--region graph-->

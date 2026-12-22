@@ -202,7 +202,8 @@ fun TransactionScreen(
     val resources = LocalResources.current
     val currentOnNavigateBack by rememberUpdatedState(onNavigateBack)
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(viewModel) {
+        viewModel.load()
         viewModel.eventFlow.collect { event ->
             when (event) {
                 is TransactionEvent.TransactionDeleted -> currentOnNavigateBack()
@@ -252,7 +253,7 @@ fun TransactionContent(
         topBar = {
             TopBarTransaction(
                 isIncome = isIncome,
-                isSaveEnabled = uiState is TransactionUiState.Success,
+                isSaveEnabled = (uiState as? TransactionUiState.Success)?.isSaveEnabled == true,
                 onNavigateBack = actions.onNavigateBack,
                 onSave = actions.onSave
             )
@@ -381,12 +382,13 @@ fun TransactionForm(
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
     ) {
-        Account(uiState = uiState, onClick = { isShowAccountsSheet = true })
-        FMDriver()
-        Category(
-            category = uiState.transaction.category.emoji + " " + uiState.transaction.category.name,
-            onClick = { isShowCategorySheet = true }
+        Account(
+            uiState = uiState,
+            onShowAccounts = { isShowAccountsSheet = true },
+            onCreateAccount = actions.onCreateAccount
         )
+        FMDriver()
+        Category(uiState, onClick = { isShowCategorySheet = true })
         FMDriver()
         Amount(amount = uiState.transaction.amount, onAmountChange = actions.onAmountChange)
         FMDriver()
@@ -527,8 +529,10 @@ private fun ShowDeleteDialog(isVisible: Boolean, onDismiss: () -> Unit, onDelete
 @Composable
 private fun Account(
     uiState: TransactionUiState.Success,
-    onClick: () -> Unit
+    onShowAccounts: () -> Unit,
+    onCreateAccount: () -> Unit
 ) {
+    val onClick = if (uiState.accounts.any { !it.archived }) onShowAccounts else onCreateAccount
     ListItem(
         modifier = Modifier
             .height(70.dp)
@@ -539,7 +543,7 @@ private fun Account(
             val selectedAccount =
                 uiState.accounts.find { it.id == uiState.transaction.accountId }
             val accountName = when {
-                selectedAccount == null -> ""
+                selectedAccount == null -> stringResource(R.string.select_account)
 
                 selectedAccount.archived ->
                     selectedAccount.name + stringResource(R.string.archived_account_suffix)
@@ -560,9 +564,11 @@ private fun Account(
 
 @Composable
 private fun Category(
-    category: String,
+    uiState: TransactionUiState.Success,
     onClick: () -> Unit
 ) {
+    val category = uiState.categories.firstOrNull { it.id == uiState.transaction.category.id }
+        ?.let { "${it.emoji} ${it.name}" } ?: stringResource(R.string.select_category)
     ListItem(
         modifier = Modifier
             .height(70.dp)
