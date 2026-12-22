@@ -1,5 +1,6 @@
 package soft.divan.financemanager.core.data.util.safeCall
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import retrofit2.Response
@@ -68,7 +69,10 @@ internal suspend fun safeApiCallInternal(
                 response.toFailure(errorLogger)
             }
         },
-        onFailure = { it.toFailure(errorLogger) }
+        onFailure = { error ->
+            if (error is CancellationException) throw error
+            error.toFailure(errorLogger)
+        }
     )
 }
 
