@@ -80,7 +80,7 @@ class GuestAccessInterceptorTest {
         // When / Then
         assertThatThrownBy { interceptor.intercept(chain) }
             .isInstanceOf(GuestModeNetworkBlockedException::class.java)
-        io.mockk.verify(exactly = 1) { Log.w("NetworkSafety", "Request blocked: Guest mode is active") }
+        io.mockk.verifySequence { Log.w("NetworkSafety", "Request blocked: Guest mode is active") }
     }
 
     @Test
@@ -93,6 +93,6 @@ class GuestAccessInterceptorTest {
         // When / Then
         assertThatThrownBy { interceptor.intercept(chain) }
             .isInstanceOf(UnauthorizedNetworkBlockedException::class.java)
-        io.mockk.verify(exactly = 1) { Log.e("NetworkSafety", "Request blocked: User is UNAUTHORIZED") }
+        io.mockk.verifySequence { Log.e("NetworkSafety", "Request blocked: User is UNAUTHORIZED") }
     }
 }
