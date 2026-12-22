@@ -14,13 +14,13 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.assertj.core.api.Assertions.assertThat
-import org.junit.Assume.assumeNotNull
 import org.junit.Test
 import soft.divan.financemanager.core.domain.model.Account
 import soft.divan.financemanager.core.domain.model.AccountStatus
 import soft.divan.financemanager.core.domain.model.CurrencySymbol
 import soft.divan.financemanager.core.domain.model.FormDraft
 import soft.divan.financemanager.core.domain.result.DomainResult
+import soft.divan.financemanager.feature.transaction.impl.R
 import soft.divan.financemanager.feature.transaction.impl.precenter.model.TransactionEvent
 import soft.divan.financemanager.feature.transaction.impl.precenter.model.TransactionUiState
 import java.math.BigDecimal
@@ -146,13 +146,57 @@ class TransactionViewModelDraftTest : TransactionViewModelTestFixture() {
     }
 
     @Test
-    fun `moving a date into a daylight saving gap does not mark its time as edited`() = runTest {
-        val transition = zone.rules.transitions.lastOrNull {
-            it.isGap && it.duration.toHours() <= 2L
+    fun `confirming restored date without changing it preserves the edit after another sync`() =
+        runTest {
+            val originalDate = LocalDateTime.of(2024, 3, 7, 12, 34, 56).atZone(zone).toInstant()
+            val selectedDate = LocalDate.of(2024, 3, 9)
+            coEvery { getTransactionUseCase("t1") } returns
+                DomainResult.Success(domainTransaction.copy(transactionDate = originalDate))
+            coEvery { updateUseCase(any()) } returns DomainResult.Success(Unit)
+            val handle = SavedStateHandle()
+            editModeViewModel(handle = handle).updateDate(selectedDate)
+            coEvery { getTransactionUseCase("t1") } returns DomainResult.Success(
+                domainTransaction.copy(
+                    transactionDate = selectedDate.atTime(12, 34, 56).atZone(zone).toInstant()
+                )
+            )
+            val restored = editModeViewModel(handle = restoredHandle(handle))
+            restored.updateDate(selectedDate)
+            coEvery { getTransactionUseCase("t1") } returns DomainResult.Success(
+                domainTransaction.copy(
+                    transactionDate = LocalDateTime.of(2024, 3, 10, 9, 15, 23).atZone(zone).toInstant()
+                )
+            )
+
+            restored.save()
+
+            val expected = selectedDate.atTime(9, 15, 23).atZone(zone).toInstant()
+            coVerify(exactly = 1) { updateUseCase(match { it.transactionDate == expected }) }
         }
-        assumeNotNull(transition)
-        val gap = requireNotNull(transition)
-        val gapTime = gap.dateTimeBefore.plusSeconds(gap.duration.seconds / 2)
+
+    @Test
+    fun `choosing the initial date again cancels the date edit`() = runTest {
+        val originalDate = LocalDate.of(2024, 3, 7)
+        val originalTime = originalDate.atTime(12, 34, 56).atZone(zone).toInstant()
+        coEvery { getTransactionUseCase("t1") } returns
+            DomainResult.Success(domainTransaction.copy(transactionDate = originalTime))
+        coEvery { updateUseCase(any()) } returns DomainResult.Success(Unit)
+        val vm = editModeViewModel()
+        vm.updateDate(LocalDate.of(2024, 3, 9))
+        vm.updateDate(originalDate)
+        val syncedTime = LocalDateTime.of(2024, 3, 10, 9, 15, 23).atZone(zone).toInstant()
+        coEvery { getTransactionUseCase("t1") } returns
+            DomainResult.Success(domainTransaction.copy(transactionDate = syncedTime))
+
+        vm.save()
+
+        coVerify(exactly = 1) { updateUseCase(match { it.transactionDate == syncedTime }) }
+    }
+
+    @Test
+    fun `moving a date into a daylight saving gap does not mark its time as edited`() = runTest {
+        val gapTime = LocalDateTime.of(2024, 3, 31, 2, 30)
+        assertThat(zone.rules.getTransition(gapTime)?.isGap).isTrue()
         val originalDate = gapTime.minusDays(1).atZone(zone).toInstant()
         coEvery { getTransactionUseCase("t1") } returns
             DomainResult.Success(domainTransaction.copy(transactionDate = originalDate))
@@ -253,6 +297,66 @@ class TransactionViewModelDraftTest : TransactionViewModelTestFixture() {
             updateUseCase(
                 match { it.accountLocalId == selected.id && it.currencyId == selected.currencyId }
             )
+        }
+    }
+
+    @Test
+    fun `account moved by sync needs a new confirmation while retaining the amount`() = runTest {
+        coEvery { getTransactionUseCase("t1") } returns DomainResult.Success(domainTransaction)
+        coEvery { updateUseCase(any()) } returns DomainResult.Success(Unit)
+        val handle = SavedStateHandle()
+        val vm = editModeViewModel(handle = handle)
+        val events = mutableListOf<TransactionEvent>()
+        val listener = launch(UnconfinedTestDispatcher()) { vm.eventFlow.collect { events += it } }
+        vm.onAmountInputChanged("25.")
+        val replacement = account.copy(id = "a2", currencyId = CurrencySymbol.USD.id)
+        every { getAccountsUseCase() } returns
+            flowOf(DomainResult.Success(listOf(account, replacement)))
+        coEvery { getTransactionUseCase("t1") } returns DomainResult.Success(
+            domainTransaction.copy(accountLocalId = replacement.id, currencyId = replacement.currencyId)
+        )
+
+        vm.save()
+
+        coVerify(exactly = 0) { updateUseCase(any()) }
+        assertThat(success(vm).transaction.accountId).isEqualTo(replacement.id)
+        assertThat(success(vm).transaction.currencyId).isEqualTo(replacement.currencyId)
+        assertThat(success(vm).transaction.amount).isEqualTo("25.")
+        assertThat(
+            events
+        ).containsExactly(TransactionEvent.ShowError(R.string.error_transaction_changed))
+        val draftId = requireNotNull(handle.get<String>(TransactionViewModel.DRAFT_ID_KEY))
+        assertThat(storedDrafts[draftId]).isInstanceOf(FormDraft.Transaction::class.java)
+
+        vm.save()
+
+        coVerify(exactly = 1) {
+            updateUseCase(match { it.accountLocalId == replacement.id && it.amount == BigDecimal("25") })
+        }
+        assertThat(storedDrafts[draftId]).isEqualTo(FormDraft.Completed)
+        listener.cancel()
+    }
+
+    @Test
+    fun `category moved by sync to an unavailable category blocks save until a new choice`() = runTest {
+        coEvery { getTransactionUseCase("t1") } returns DomainResult.Success(domainTransaction)
+        coEvery { updateUseCase(any()) } returns DomainResult.Success(Unit)
+        val vm = editModeViewModel()
+        vm.updateComment("Книги")
+        coEvery { getTransactionUseCase("t1") } returns
+            DomainResult.Success(domainTransaction.copy(categoryId = "missing-category"))
+
+        vm.save()
+
+        coVerify(exactly = 0) { updateUseCase(any()) }
+        assertThat(success(vm).isSaveEnabled).isFalse()
+        assertThat(success(vm).transaction.comment).isEqualTo("Книги")
+        vm.updateCategory(success(vm).categories.single())
+        assertThat(success(vm).isSaveEnabled).isTrue()
+        vm.save()
+
+        coVerify(exactly = 1) {
+            updateUseCase(match { it.categoryId == category.id && it.comment == "Книги" })
         }
     }
 

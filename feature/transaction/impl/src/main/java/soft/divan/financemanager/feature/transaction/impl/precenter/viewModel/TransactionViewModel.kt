@@ -94,6 +94,7 @@ class TransactionViewModel @AssistedInject constructor(
     private var transactionUi: TransactionUi? = null
     private var storedFields: FormDraft.Transaction? = null
     private var restoredEdits: FormDraft.Transaction? = null
+    private var pendingReloadDraft: FormDraft.Transaction? = null
     private var dateEdit: LocalDate? = null
     private var timeEdit: LocalTime? = null
     private var categories: List<CategoryUi> = emptyList()
@@ -145,7 +146,7 @@ class TransactionViewModel @AssistedInject constructor(
         if (loadJob?.isActive == true || isWriteCompleted) return
         loadJob = viewModelScope.launch {
             _uiState.update { TransactionUiState.Loading }
-            val stored = drafts.read(draftId)
+            val stored = pendingReloadDraft?.let { DomainResult.Success(it) } ?: drafts.read(draftId)
             if (stored is DomainResult.Failure) {
                 showLoadError()
                 return@launch
@@ -260,6 +261,7 @@ class TransactionViewModel @AssistedInject constructor(
                 if (draft?.accountId == null || draft.accountId == stored.accountId) {
                     resolveArchivedAccountIfNeeded()
                 }
+                pendingReloadDraft = null
                 publishSuccess()
             },
             onFailure = { showLoadError() }
@@ -349,7 +351,7 @@ class TransactionViewModel @AssistedInject constructor(
                     }
 
                     is TransactionMode.Edit -> saveEdit(
-                        mode.id,
+                        current,
                         current.toEditedDraft(),
                         updatedAt
                     )
@@ -365,23 +367,50 @@ class TransactionViewModel @AssistedInject constructor(
                 },
                 onFailure = {
                     hapticsManager.perform(HapticType.ERROR)
-                    publishSuccess()
-                    events.send(TransactionEvent.ShowError(R.string.error_save))
+                    val message = if (pendingReloadDraft != null) {
+                        reloadAfterReferenceConflict()
+                        R.string.error_transaction_changed
+                    } else {
+                        publishSuccess()
+                        R.string.error_save
+                    }
+                    events.send(TransactionEvent.ShowError(message))
                 }
             )
         }
     }
 
     private suspend fun saveEdit(
-        id: String,
+        current: TransactionUi,
         edits: FormDraft.Transaction,
         updatedAt: Instant
-    ): DomainResult<Unit> = getTransactionUseCase(id).fold(
+    ): DomainResult<Unit> = getTransactionUseCase(current.id).fold(
         onSuccess = { stored ->
-            updateTransactionAndUpdateAccountUseCase(edits.applyTo(stored, updatedAt))
+            val updated = edits.applyTo(stored, updatedAt)
+            if (matchesFormReferences(updated, current)) {
+                updateTransactionAndUpdateAccountUseCase(updated)
+            } else {
+                // Синхронизация изменила реквизиты: пользователь должен увидеть их до записи.
+                pendingReloadDraft = edits
+                DomainResult.Failure(DomainError.OperationNotAllowed)
+            }
         },
         onFailure = { DomainResult.Failure(it) }
     )
+
+    private fun matchesFormReferences(updated: Transaction, current: TransactionUi): Boolean {
+        val sameSelection = updated.accountLocalId == current.accountId &&
+            updated.categoryId == current.category.id && updated.currencyId == current.currencyId
+        return sameSelection && accounts.any { it.id == updated.accountLocalId } &&
+            categories.any { it.id == updated.categoryId }
+    }
+
+    private fun reloadAfterReferenceConflict() {
+        // Берём сохранённые в памяти правки, даже если последняя запись черновика не удалась.
+        loadJob?.cancel()
+        transactionUi = null
+        load()
+    }
 
     fun updateComment(comment: String) {
         updateDraft { it.copy(comment = comment) }
@@ -389,6 +418,9 @@ class TransactionViewModel @AssistedInject constructor(
 
     /** Переносит операцию на дату [date]; время суток с секундами не меняется. */
     fun updateDate(date: LocalDate) {
+        val current = transactionUi ?: return
+        if (date == UiDateFormatter.toLocalDateTime(current.transactionDate).toLocalDate()) return
+
         val baseline = storedFields
         if (baseline == null) {
             updateDraft { it.copy(transactionDate = UiDateFormatter.withDate(it.transactionDate, date)) }
