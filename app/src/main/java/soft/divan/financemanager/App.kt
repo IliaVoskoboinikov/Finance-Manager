@@ -10,6 +10,7 @@ import kotlinx.coroutines.launch
 import soft.divan.common.di.ApplicationScope
 import soft.divan.common.di.IoDispatcher
 import soft.divan.financemanager.core.domain.usecase.InitializeLocalDataUseCase
+import soft.divan.financemanager.core.loggingerror.installFatalErrorRedaction
 import soft.divan.financemanager.core.network.util.LegacyHttpCache
 import soft.divan.financemanager.lifecycle.LocalDataAutoLock
 import soft.divan.financemanager.sync.initializers.SyncInitializer
@@ -39,6 +40,7 @@ class App : Application() {
     lateinit var legacyHttpCache: LegacyHttpCache
 
     override fun onCreate() {
+        installFatalErrorRedaction()
         super.onCreate()
         // Ключи читаются до всего остального: пока они не прочитаны, база закрыта, и главный
         // экран не строится. В фоновом процессе (запуск ради WorkManager) это тоже нужно — синк

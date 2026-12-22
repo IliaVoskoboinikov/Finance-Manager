@@ -2,9 +2,10 @@ package soft.divan.financemanager.di
 
 import android.util.Log
 import io.mockk.every
+import io.mockk.mockk
 import io.mockk.mockkStatic
-import io.mockk.unmockkStatic
 import io.mockk.verify
+import io.mockk.verifySequence
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.Dispatchers
@@ -16,25 +17,13 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import org.assertj.core.api.Assertions.assertThat
-import org.junit.After
-import org.junit.Before
 import org.junit.Test
+import soft.divan.financemanager.core.loggingerror.ErrorLogger
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.coroutines.EmptyCoroutineContext
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class AppModuleTest {
-
-    @Before
-    fun setUp() {
-        mockkStatic(Log::class)
-        every { Log.e(any(), any(), any()) } returns 0
-    }
-
-    @After
-    fun tearDown() {
-        unmockkStatic(Log::class)
-    }
 
     @Test
     fun `application scope uses supervisor job with provided dispatcher and handler`() {
@@ -80,13 +69,31 @@ class AppModuleTest {
     }
 
     @Test
-    fun `exception handler logs unhandled exceptions without rethrow`() {
-        val handler = AppModule.provideAppCoroutineExceptionHandler()
-        val boom = IllegalStateException("boom")
+    fun `exception handler passes the throwable with fixed context only`() {
+        val logger = mockk<ErrorLogger>(relaxUnitFun = true)
+        val handler = AppModule.provideAppCoroutineExceptionHandler(logger)
+        val boom = IllegalStateException("amount=123.45 user@example.org")
 
         handler.handleException(EmptyCoroutineContext, boom)
 
-        verify(exactly = 1) { Log.e("AppCoroutineException", any(), boom) }
+        verifySequence { logger.recordError(boom, "Unhandled application coroutine exception") }
+    }
+
+    @Test
+    fun `reporter failure logs only a fixed message`() {
+        val logger = mockk<ErrorLogger>()
+        every { logger.recordError(any<Throwable>(), any()) } throws IllegalStateException("token")
+        val handler = AppModule.provideAppCoroutineExceptionHandler(logger)
+
+        mockkStatic(Log::class) {
+            every { Log.e(any(), any<String>()) } returns 0
+
+            handler.handleException(EmptyCoroutineContext, IllegalArgumentException("123.45"))
+
+            verify(exactly = 1) {
+                Log.e("AppCoroutineException", "Failed to report application coroutine exception")
+            }
+        }
     }
 
     @Test

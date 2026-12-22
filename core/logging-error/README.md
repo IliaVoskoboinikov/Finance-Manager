@@ -6,7 +6,21 @@
 `CrashlyticsLogger` (Firebase Crashlytics, подключается через `CrashlyticsModule`).
 Если `FirebaseApp` не поднят (сборка без `google-services.json`), ошибки пишутся только в logcat.
 
-В сообщения нельзя передавать PII, credentials и токены (см. `docs/agents/security.md`).
+Исключение уходит в Crashlytics без текста: `redacted()` копирует цепочку `cause` в
+`RedactedException` с типом и стеком каждого звена. Текст пишут библиотеки, и в него попадают
+разбираемые значения (`DateTimeParseException: Text '…' could not be parsed`, Gson `JsonReader`:
+`Expected a long but was …`). В logcat release-сборки — та же копия, полный текст — только в
+debug (`BuildConfig.DEBUG`). Исходный тип — в тексте копии; чтобы R8 его не обфусцировал,
+`consumer-rules.pro` сохраняет имена наследников `Throwable`.
+
+В начале `App.onCreate` функция `installFatalErrorRedaction()` в release оборачивает
+текущий обработчик необработанных исключений JVM. Он получает исходный поток и очищенную
+копию ошибки. При сбое очистки передаётся заранее созданная ошибка без исходных данных.
+Защита не распространяется на сбои до установки, нативные ошибки и обработчики потоков,
+которые обходят обработчик по умолчанию. В debug обработчик не меняется.
+
+Строки (`message`, `recordError(String)`) уходят как есть, поэтому в них нельзя передавать PII,
+суммы, credentials, токены и `throwable.message` (см. `docs/agents/security.md`).
 
 ## Module dependency graph
 
