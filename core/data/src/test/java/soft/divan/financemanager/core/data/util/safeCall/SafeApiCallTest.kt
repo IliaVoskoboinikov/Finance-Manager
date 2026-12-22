@@ -1,5 +1,6 @@
 package soft.divan.financemanager.core.data.util.safeCall
 
+import io.mockk.Called
 import io.mockk.mockk
 import io.mockk.verify
 import kotlinx.coroutines.CancellationException
@@ -171,7 +172,6 @@ class SafeApiCallTest {
         assertThat(thrown)
             .isInstanceOf(CancellationException::class.java)
             .hasMessage(cancellation.message)
-        verify(exactly = 0) { errorLogger.recordError(any<Throwable>()) }
-        verify(exactly = 0) { errorLogger.recordError(any<String>()) }
+        verify { errorLogger wasNot Called }
     }
 }
