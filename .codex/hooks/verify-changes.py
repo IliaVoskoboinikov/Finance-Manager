@@ -8,13 +8,13 @@ aggregate `detekt` task (detekt has no per-module task here). Format runs as a s
 Gradle call so the check always sees the formatted files. A clean tree or plan mode →
 instant exit; while Kotlin changes sit uncommitted, every stop is checked.
 
-On failure the output is handed back to Claude to fix (`decision: block`). The stop
+On failure the output is handed back to Codex to fix (`decision: block`). The stop
 after that fix (`stop_hook_active`) is checked again, but a failure there is only
 reported to the user — blocking twice would never let the turn end. A check that could
 not run (git failed, Gradle timed out) is reported too, never passed off as green.
 
 Android Lint and unit tests are intentionally NOT run here (too slow for a
-per-turn hook) — Claude still runs them before declaring a task done.
+per-turn hook) — Codex still runs them before declaring a task done.
 """
 import json
 import os
@@ -27,7 +27,7 @@ TASK = "ktlintCheck"
 FORMAT_TASK = "ktlintFormat"
 # Top-level dirs that contain buildable Gradle modules.
 MODULE_ROOTS = ("core/", "feature/", "app/", "sync/", "lint/", "konsist/")
-# Two Gradle runs must fit the 600 s hook timeout in .claude/settings.json.
+# Two Gradle runs must fit the 600 s hook timeout in .codex/hooks.json.
 GRADLE_TIMEOUT = 270
 
 
@@ -47,9 +47,7 @@ def tail(text: str, limit: int) -> str:
 
 
 def project_root(data: dict) -> Optional[Path]:
-    # The checkout the session works in: its cwd may be a subdirectory or a worktree, and
-    # CLAUDE_PROJECT_DIR can still point at the original checkout, so it is only a fallback.
-    cwd = data.get("cwd") or os.environ.get("CLAUDE_PROJECT_DIR") or "."
+    cwd = data["cwd"]
     try:
         out = subprocess.run(
             ["git", "rev-parse", "--show-toplevel"],
@@ -117,13 +115,18 @@ def gradle(repo: Path, tasks: list) -> tuple:
 
 def main() -> int:
     data = read_input()
-    if data.get("permission_mode") == "plan":
+    if (not isinstance(data, dict) or data.get("hook_event_name") != "Stop"
+            or not isinstance(data.get("cwd"), str) or not os.path.isabs(data["cwd"])):
+        emit(systemMessage="verify-changes: invalid Stop event, checks skipped.")
+        return 0
+    if os.environ.get("FM_CODEX_MODE", "work") != "work" or data.get("permission_mode") == "plan":
         return 0  # plan mode must not rewrite sources
     retry = bool(data.get("stop_hook_active"))
 
     repo = project_root(data)
-    if repo is None or not (repo / "gradlew").exists():
-        return 0  # not this project
+    if repo != Path(__file__).resolve().parents[2] or not (repo / "gradlew").is_file():
+        emit(systemMessage="verify-changes: invalid checkout, checks skipped.")
+        return 0
     files = changed_kotlin_files(repo)
     if files is None:
         emit(systemMessage="verify-changes: git status failed, ktlint/detekt did not run.")
@@ -141,7 +144,7 @@ def main() -> int:
     after = snapshot(repo, touched)
     reformatted = [f for f in touched if before.get(f) != after[f]]
 
-    # The user only needs to know which files changed under them; Claude gets the details.
+    # The user only needs to know which files changed under them; Codex gets the details.
     note = f"ktlintFormat rewrote: {', '.join(reformatted)}." if reformatted else ""
     # Format exits non-zero on violations it can't fix — expected; only a Gradle that did
     # not finish means style was left unfixed.
@@ -150,7 +153,7 @@ def main() -> int:
     # Per-module ktlintCheck for changed modules + project-wide detekt (aggregate).
     code, out = gradle(repo, [f"{m}:{TASK}" for m in modules] + ["detekt"])
     if code == 0:
-        emit(systemMessage=note)
+        emit(systemMessage=" ".join(filter(None, (note, fmt_note))))
         return 0
 
     if code is None:

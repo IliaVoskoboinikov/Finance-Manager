@@ -29,7 +29,7 @@
     review does (self-review loop, CodeRabbit).
 *   **Changing the gate or the target:** the gate lives in `minLineCoverage` (root
     `build.gradle.kts`), the target only in docs; both are repeated, so update every copy in the
-    same change — `git grep -nE "<old> ?%"` finds `CLAUDE.md`, `README.md` + `README.ru.md`,
+    same change — `git grep -nE "<old> ?%"` finds `README.md` + `README.ru.md`,
     `CONTRIBUTING.md`, `docs/testing.md`, `docs/agents/*.md`, the KDoc above `kover {}`.
 
 ## Test Scenarios

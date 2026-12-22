@@ -176,6 +176,9 @@ Markdown skips the code jobs. Details: [docs/ci-cd.md](docs/ci-cd.md).
 
 ## Documentation
 
+**[Developing with ChatGPT and Codex](docs/chatgpt.md)** · [Русский](docs/chatgpt.ru.md)
+— set up a checkout, take an FM issue, verify changes and review a PR.
+
 Design docs live in [`docs/`](docs/README.md) and are written in **Russian**, the project's working
 language. Start with [architecture](docs/architecture.md), [synchronization](docs/synchronization.md)
 and [CI/CD](docs/ci-cd.md).

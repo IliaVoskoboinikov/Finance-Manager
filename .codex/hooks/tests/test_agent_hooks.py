@@ -1,6 +1,6 @@
 """Регрессионные тесты allowlist-хуков субагентов.
 
-Запуск из корня репозитория: `python3 -m unittest discover -s .claude/hooks/tests`.
+Запуск из корня репозитория: `python3 -m unittest discover -s .codex/hooks/tests`.
 Каждый обход, найденный на ревью (PR #298), остаётся здесь кейсом «должен отказать».
 """
 import importlib.util
@@ -26,7 +26,7 @@ triager = load("triager-gh-readonly.py")
 
 
 def run(module, stdin: str) -> int:
-    """Exit code of the hook script for this stdin, as Claude Code would get it."""
+    """Exit code of the hook script for this stdin, as Codex would get it."""
     return subprocess.run(
         [sys.executable, module.__file__], input=stdin, capture_output=True, text=True,
     ).returncode

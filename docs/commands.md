@@ -115,16 +115,24 @@ Keystore берётся из **`app/release.jks`** (`./gradlew :app:signingRepor
 смотрит конфиг). Файл `release.jks` в корне репозитория сборкой **не используется** — его надо
 положить в `app/`; в CI туда его кладёт CD-workflow из секрета `JKS_KS`.
 
-Проверить release без релизного keystore — подписать его debug-ключом (APK ставится на
-эмулятор, в Play такой не уйдёт). Локально добавь `-x :app:uploadCrashlyticsMappingFileRelease`:
-иначе маппинг уходит в Firebase.
+Для локальной проверки R8 создай одноразовый ключ вне проекта. Подписанный им APK
+не предназначен для публикации. Исключи uploadCrashlyticsMappingFileRelease, чтобы
+не загружать mapping в Firebase. Запускай блок целиком в Bash.
 
 ```bash
-./gradlew :app:assembleRelease -x :app:uploadCrashlyticsMappingFileRelease \
-  -Pandroid.injected.signing.store.file=$HOME/.android/debug.keystore \
-  -Pandroid.injected.signing.store.password=android \
-  -Pandroid.injected.signing.key.alias=androiddebugkey \
-  -Pandroid.injected.signing.key.password=android
+(
+  set -e
+  signing_dir=$(mktemp -d)
+  trap 'rm -f "$signing_dir/test.p12"; rmdir "$signing_dir"' EXIT
+  keytool -genkeypair -keystore "$signing_dir/test.p12" -storetype PKCS12 \
+    -storepass android -keypass android -alias androiddebugkey -keyalg RSA \
+    -keysize 2048 -validity 2 -dname "CN=Local Test"
+  ./gradlew :app:assembleRelease -x :app:uploadCrashlyticsMappingFileRelease \
+    -Pandroid.injected.signing.store.file="$signing_dir/test.p12" \
+    -Pandroid.injected.signing.store.password=android \
+    -Pandroid.injected.signing.key.alias=androiddebugkey \
+    -Pandroid.injected.signing.key.password=android
+)
 ```
 
 Если `:app:minifyReleaseWithR8` падает на `Missing class …`, R8 сам пишет нужные правила в
@@ -145,7 +153,7 @@ ID SDK), и проверяют сценарий на release-сборке. В CI
 | Команда | Что делает |
 |---------|-----------|
 | `./gradlew testDebugUnitTest` | все юнит-тесты Android-модулей (JVM + Robolectric) |
-| `./gradlew :core:domain:test :lint:test` | чистые JVM-модули — у них задача называется просто `test` |
+| `./gradlew :core:domain:test :konsist:test :lint:test` | чистые JVM-модули — у них задача называется просто `test` |
 | `./gradlew :build-logic:convention:test` | тесты конвеншен-плагинов (included build, в Kover не попадает) |
 | `./gradlew :feature:<name>:impl:check` | полный набор проверок одного модуля (тесты + ktlint + lint) |
 
@@ -341,13 +349,13 @@ CI гоняет джобы: `assembleDebug`, `assembleRelease` (одноразо
 Локальный эквивалент перед пушем (проверено — проходит целиком):
 
 ```bash
-./gradlew assembleDebug testDebugUnitTest :core:domain:test :lint:test \
+./gradlew assembleDebug testDebugUnitTest :core:domain:test :konsist:test :lint:test \
           :koverVerifyFull lint detekt ktlintCheck navCheck :app:assertModuleGraph aalekhCheck
 ```
 
 Release с R8 этот прогон не собирает: ему нужен ключ подписи. Если менялись зависимости или
 `app/proguard-rules.pro`, отдельно запусти команду из
-[«Релизная сборка локально»](#релизная-сборка-локально) — подпись debug-ключом, как в CI.
+[«Релизная сборка локально»](#релизная-сборка-локально) — одноразовая подпись.
 
 Быстрая проверка одного затронутого модуля:
 
@@ -611,6 +619,6 @@ sqlcipher fm.db "PRAGMA key = \"x'<64 hex>'\";" ".tables"   # account categories
 ## Куда смотреть дальше
 
 - [docs/README.md](README.md) — оглавление всей документации
-- [CLAUDE.md](../CLAUDE.md) / [AGENTS.md](../AGENTS.md) — правила работы с кодовой базой
+- [AGENTS.md](../AGENTS.md) — правила работы с кодовой базой
 - [Доска задач](https://github.com/users/IliaVoskoboinikov/projects/5) — задачи, баги, планы; процесс — [docs/task-tracking.md](task-tracking.md)
 - [docs/ci-cd.md](ci-cd.md) — что и как проверяет CI, какие есть секреты

@@ -263,8 +263,10 @@ hs_err_pid*
 
 # End of https://www.toptal.com/developers/gitignore/api/intellij+all,androidstudio,macos,windows
 
-### Claude Code ###
-# Общие правила агента — в .claude/settings.json; личные разрешения не коммитятся.
+### Local agent state and legacy checkouts ###
+__pycache__/
+*.pyc
+.codex/config.local.toml
 .claude/settings.local.json
 .claude/worktrees/
 
