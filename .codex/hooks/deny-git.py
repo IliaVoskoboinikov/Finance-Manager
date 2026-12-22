@@ -1,18 +1,11 @@
 #!/usr/bin/env python3
 """PreToolUse hook (Bash): refuse the git and gh commands that stay with the user.
 
-The `deny` rules in .claude/settings.json match the command text by prefix, so
-`git -C . push`, `git -c k=v commit` or `bash -c "git push"` slip past them. This hook
-parses the command instead: for every `git` / `gh` invocation it skips the global
-options, takes the real subcommand and refuses it when it is commit / push / reset /
-rebase or `gh pr create` / `gh pr merge`. `git stash push`, `git log --grep push` and
-other commands are left alone — the subcommand there is `stash` / `log`.
-
-It covers the forms an agent writes, nested `sh -c` / `eval` included; it is not a security
-boundary. A command built at run time (`$(echo git) push`, a variable, a git alias, a script
-file) is not read — the rule in CLAUDE.md («Never run git yourself») still binds the agent,
-and only a sandbox enforces anything regardless of the command text.
+Check the parsed subcommand, including nested shell scripts. This is a guard
+against mistakes, not a sandbox for arbitrary scripts, aliases or dynamic paths.
 """
+import importlib
+import re
 import json
 import os
 import shlex
@@ -113,24 +106,34 @@ def denied(command: str) -> str:
     return ""
 
 
+SECRET = re.compile(r"local\.properties|google-services\.json|\.jks\b|\.keystore\b", re.I)
+READ_ONLY = {"review": "review-bash-allowlist", "triage": "triager-gh-readonly"}
+
+
+def refusal(data: dict, mode: str) -> str:
+    if mode not in ("work", *READ_ONLY):
+        return "Unknown FM_CODEX_MODE"
+    tool = data["tool_name"]
+    if tool != "Bash":
+        return "Only read-only shell commands are enabled" if mode in READ_ONLY else ""
+    command = data["tool_input"]["command"]
+    if not isinstance(command, str) or not command.strip():
+        return "Missing shell command"
+    if SECRET.search(command) or any(SECRET.search(word) for word in tokens(command)):
+        return "Protected project file"
+    if mode in READ_ONLY:
+        return importlib.import_module(READ_ONLY[mode]).refused(command)
+    return denied(command)
+
+
 def main() -> int:
     try:
-        data = json.load(sys.stdin)
+        reason = refusal(json.load(sys.stdin), os.environ.get("FM_CODEX_MODE", "work"))
     except Exception:
-        return 0
-    command = (data.get("tool_input") or {}).get("command") or ""
-    found = denied(command)
-    if found:
-        print(json.dumps({
-            "hookSpecificOutput": {
-                "hookEventName": "PreToolUse",
-                "permissionDecision": "deny",
-                "permissionDecisionReason": (
-                    f"`{found}` stays with the user (CLAUDE.md, «Never run git yourself»): "
-                    "leave the change in the working tree and give the user the command."
-                ),
-            }
-        }))
+        reason = "Invalid event or failed policy check"
+    if reason:
+        print("FM policy: " + reason, file=sys.stderr)
+        return 2
     return 0
 
 

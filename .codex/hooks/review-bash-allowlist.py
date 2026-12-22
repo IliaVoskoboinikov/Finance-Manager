@@ -13,9 +13,7 @@ needs. The command is cut into simple commands the way the shell runs them
 - a filter after a pipe (`head`, `grep`, `sort`, …) with known options and no file operands.
 
 Everything else is refused with exit code 2, and so is any command that names a secret
-file. The hook is wired in the agents' frontmatter, not in .claude/settings.json: the main
-session's Bash stays as it is. It reads the command, like deny-git.py — a guard against
-injected or careless commands, not a sandbox.
+file. The project dispatcher selects this policy in FM_CODEX_MODE=review.
 """
 import re
 import sys

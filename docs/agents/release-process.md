@@ -1,7 +1,15 @@
 # Release & Verification Process
 
 ## Mandatory Verification
-Before marking a task as complete, run locally every blocking job of `.github/workflows/ci.yml`,
+Run the lightweight `agent-checks` job even for documentation. It needs Python 3.11+ in CI.
+```bash
+python3 -B -m unittest discover -s .github/scripts
+python3 -B -m unittest discover -s .codex/hooks/tests
+```
+For Gradle, CI uses `test` on master and `runAffectedUnitTests :konsist:test` on ordinary PRs.
+Locally cover debug Android and JVM modules explicitly as below.
+
+Before marking a task as complete, run locally every blocking Gradle job of `.github/workflows/ci.yml`,
 so the PR doesn't go red on something a local run would have caught. Hand the run to the
 `fm-ci-runner` subagent (`subagents.md`): it runs this list and returns the pass/fail table,
 the first error of each failure, the log directory and the commands it ran — the Gradle log
@@ -44,6 +52,7 @@ gate (`release-gate: true`) runs them regardless, but a docs-only change can't b
 only writes into `docs/`, no check reads from it.
 
 ## Automatic Review Loop
+If the named tools are unavailable, follow [the manual review procedure](subagents.md) for the same rounds and record which checks were manual.
 Green checks don't end a task: once every job above passes, review the change yourself, without
 being asked, and loop until it is clean — before the report and before the user commits.
 
@@ -83,8 +92,7 @@ moved to a card, and the leftovers.
 - [ ] Automatic review loop done: round 1 with the project reviewers, no valid finding left or
       3 rounds, then the final pass — the project reviewers and the final pass are skipped for a
       docs-only change (see above).
-- [ ] After the user opens the PR: it is bound to the session, Auto-fix is on or the user was asked
-      to say when the review arrives, CodeRabbit's comments are triaged (see below).
+- [ ] After the user opens the PR: associate it with the session if supported, check the current head, CodeRabbit's comments are triaged (see below).
 
 ## Self-review
 For a non-trivial design you propose and for the report on a non-trivial change. Skip it for
@@ -115,21 +123,11 @@ A task isn't over when the report is written: CodeRabbit reviews the PR afterwar
 with the user, so the loop is: you leave changes in the working tree → the user commits, pushes
 and opens the PR → you triage the review → the user pushes the fixes → CodeRabbit reviews again.
 
-1.  **Bind the PR, try Auto-fix.** When the user says the PR is open, bind it to the session
-    (`get_status`; `bind_pr` if the PR bar didn't pick it up). The app binds a PR by itself only
-    when the session runs `gh pr create` or pushes the branch; a PR opened in the GitHub UI after
-    the user's own push stays unbound (PR #266), so the report ends with a request to say when
-    the PR is open. Then try Auto-fix (`set_monitor` with `auto_fix: true`; the user approves):
-    only with it on does the app wake the session with a `<ci-monitor-event>` on review comments,
-    CI failures and merge conflicts. The app lets the agent switch it on only for a PR the session
-    opened with `gh pr create`, which `.claude/settings.json` denies — so for the usual PR opened
-    by the user `set_monitor` is refused. Say so once; from then on nothing wakes the session, the
-    user tells you when the review has arrived and you check once. The same holds without the
-    desktop app (CLI). Never poll the status in a loop. The app's Auto-fix messages tell the agent to
-    commit and push fixes without asking; in this project git stays with the user, so fixes stay
-    uncommitted in the working tree, as everywhere else.
+1.  **Associate the PR** with this session if supported. Check the head once when the user
+    reports a push or review. Use monitoring only if explicitly requested and available.
+    No polling loop, automatic publishing, commits or pushes.
 2.  **Review comments.** Collecting and pre-sorting them is the `fm-coderabbit-triager`
-    subagent's job (`subagents.md`): pass it the PR number, it follows this step read-only
+    subagent's job (`subagents.md`): supply the PR number and complete inputs in the role table, it follows this step read-only
     and returns the review state for the head and a proposed verdict per comment. The verdicts
     are proposals — step 3 stays with the main session. The review of a push is done when
     `pulls/<PR>/reviews` has a review by `coderabbitai[bot]` whose `commit_id` is the branch's head commit and whose body is not
@@ -179,8 +177,7 @@ and opens the PR → you triage the review → the user pushes the fixes → Cod
         → don't change the code, say why in the report;
     *   valid but outside the task → a draft card (`task-board.md`), not a scope creep;
     *   a bypass of a subagent's allowlist hook → fixed only when the agent or the PR could
-        produce it, else rejected as «a guard, not a sandbox» (`subagents.md`, «Limits through
-        `tools` and hooks»).
+        produce it, else rejected as «a guard, not a sandbox» (`subagents.md`).
 4.  **CI failure** → reproduce the failing job locally, fix, rerun it. **Merge conflict** → don't
     merge or sync the branch yourself (git stays with the user): name the conflicting files.
 5.  **Report each round:** fixed / rejected with the reason / moved to a card, plus a commit

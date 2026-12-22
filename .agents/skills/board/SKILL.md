@@ -10,6 +10,8 @@ holds the exact commands. Board commands go through `.github/scripts/board.py` (
 the board, fields and options by name — no ids needed); prefix any command with `--dry-run`
 to see the changes without making them.
 
+Run from the root with an authenticated `gh` and Projects access. In an isolated rehearsal use saved, sanitized data and never move the real card. A dry run may still query GitHub.
+
 ## Show the board
 
 ```bash

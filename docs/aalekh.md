@@ -5,7 +5,6 @@
 сборку, когда структура «плывёт»**. Он даёт то, чего у проекта не было: машинно-проверяемые слои,
 изоляцию фич, reachability-правила, метрики связности и интерактивный HTML-отчёт.
 
-> 📊 Наглядный обзор интеграции (слои, правила, метрики, CI): **[Artifact-страница](https://claude.ai/code/artifact/41ca62f2-3664-4ae4-a47c-9000e19c1422)**.
 > Закоммиченная копия отчёта — [`docs/graphs/aalekh/index.html`](graphs/aalekh/index.html),
 > диаграмма графа — [`docs/graphs/aalekh/graph.md`](graphs/aalekh/graph.md).
 

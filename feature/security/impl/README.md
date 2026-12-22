@@ -18,7 +18,7 @@
 
 Ключи и сама база — в `:core:data` / `:core:security`; фича работает через доменные
 репозитории и биометрический шлюз `LocalDataBiometrics`, ключ базы до неё не доходит. Дизайн —
-[docs/encryption.md](../../docs/encryption.md).
+[docs/encryption.md](../../../docs/encryption.md).
 
 ## Module dependency graph
 

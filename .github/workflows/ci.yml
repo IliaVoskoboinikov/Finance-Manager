@@ -47,6 +47,20 @@ env:
 # Secret scan (security.yml) идёт на любых правках: секрет может утечь и в Markdown.
 # В гейте релиза changes не запускается: выход пустой, и проверки идут целиком.
 jobs:
+  agent-checks:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      API_TOKEN: ''
+      GOOGLE_SERVICES_JSON: ''
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: python3 -B -m unittest discover -s .github/scripts
+      - run: python3 -B -m unittest discover -s .codex/hooks/tests
+
   changes:
     if: ${{ !inputs.release-gate }}
     runs-on: ubuntu-latest

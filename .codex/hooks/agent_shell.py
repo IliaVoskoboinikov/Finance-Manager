@@ -1,6 +1,6 @@
 """Shell command parsing shared by the subagents' allowlist hooks.
 
-A hook that fails with an exception must still refuse: Claude Code treats any exit code
+A hook that fails with an exception must still refuse: Codex treats any exit code
 other than 2 as a non-blocking error and runs the command. `run_hook` does that for both.
 
 The hooks of the read-only subagents (`review-bash-allowlist.py`,

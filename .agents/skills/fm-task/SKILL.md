@@ -1,6 +1,6 @@
 ---
 name: fm-task
-description: Run a Finance-Manager board task end to end — read the card, interview the user, branch, plan, implement (bugs test-first), run the CI checks, loop the review and report with a commit message. Use when the user says "/fm-task FM-N", "возьми FM-N и сделай", "выполни задачу FM-N" or gives a card link and asks to do the task.
+description: Run a Finance-Manager board task end to end — read the card, interview the user, branch, plan, implement (bugs test-first), run the CI checks, loop the review and report with a commit message. Use when the user says "$fm-task FM-N", "/fm - N", "возьми FM-N и сделай", "выполни задачу FM-N" or gives a card link and asks to do the task.
 ---
 
 # Run a board task
@@ -10,17 +10,16 @@ skill only fixes the order. The argument is `FM-N`, an issue number or a card li
 
 ## 1. Take the card
 
-Follow «Take a task» in the `board` skill: read the issue (stop on `needs-decision`, name
+Follow «Take a task» in `.agents/skills/board/SKILL.md`: read the issue (stop on `needs-decision`, name
 what blocks a `blocked` one), check the digest, move the card to In Progress. Its
-«Готово, когда» section is the acceptance criteria for everything below.
+«Готово, когда» or «Критерии приёмки» section is the acceptance criteria for everything below.
 
 Where the app can rename sessions, name this one `FM-N <snake_case_name>` — the branch name
 without `feature/FM-N-`.
 
 ## 2. Interview
 
-Study the code the card touches first, then interview as in `CLAUDE.md` («Clarify before
-executing»): one question per card, recommended option first. Skip it when nothing that
+Study the code the card touches first, then interview as in `AGENTS.md` («Git и доска»): one question per card, recommended option first. Skip it when nothing that
 changes the result is open, and say which assumptions you made. If the interview ends with
 not doing the task, move the card back to Backlog («Other moves» in the `board` skill).
 
@@ -51,19 +50,20 @@ design gets a doc in `docs/`.
 ## 6. Checks
 
 Run every blocking CI job from `docs/agents/release-process.md` («Mandatory Verification»)
-through the `fm-ci-runner` subagent. A docs-only change skips them.
+through the `fm-ci-runner` subagent. Docs-only changes still run `agent-checks` and skip Gradle. If the role is unavailable, run the list directly.
 
 ## 7. Review loop
 
-`docs/agents/release-process.md` («Automatic Review Loop»): `code-review` at `high` until no
+For docs-only changes run just the general review rounds, without project reviewers or the final pass.
+
+`docs/agents/release-process.md` («Automatic Review Loop»): the available review skill or manual checklist until no
 valid finding or 3 rounds — round 1 together with `fm-architecture-reviewer` and, for
-security paths, `fm-security-reviewer` — then one final pass by the `pr-review-toolkit`
-agents.
+security paths, `fm-security-reviewer` — then one final pass by the reviewers described there. Use the documented manual fallback for unavailable roles.
 
 ## 8. Report
 
 The completion report from `docs/agents/release-process.md`, then the ready git commands
 for the user: `git add`, `git commit -m "<type>(<scope>): … (FM-N)"` (subject ≤ 72
-characters), `git push -u origin feature/FM-N-…`, and the PR body line `Closes #N`. End by
+characters), `git push -u origin feature/FM-N-…`, and the PR body line `Closes #N` (use `Part of #N` for incomplete acceptance). End by
 asking the user to say when the PR is open — then «After the PR is opened» starts, with
 `fm-coderabbit-triager` collecting each CodeRabbit review.
