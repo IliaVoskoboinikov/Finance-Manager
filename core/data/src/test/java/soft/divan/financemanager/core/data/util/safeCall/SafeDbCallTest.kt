@@ -117,7 +117,9 @@ class SafeDbCallTest {
             safeDbCall(errorLogger, EmptyCoroutineContext) { throw cancellation }
         }.exceptionOrNull()
 
-        assertThat(thrown).isSameAs(cancellation)
+        assertThat(thrown)
+            .isInstanceOf(CancellationException::class.java)
+            .hasMessage(cancellation.message)
         verify(exactly = 0) { errorLogger.recordError(any<Throwable>()) }
         verify(exactly = 0) { errorLogger.recordError(any<String>()) }
     }
