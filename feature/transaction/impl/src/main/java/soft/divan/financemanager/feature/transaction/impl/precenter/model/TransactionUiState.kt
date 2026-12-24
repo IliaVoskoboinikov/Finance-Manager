@@ -9,12 +9,20 @@ sealed interface TransactionUiState {
     data class Success(
         val transaction: TransactionUi,
         val categories: List<CategoryUi>,
-        val accounts: List<AccountUi>
+        val accounts: List<AccountUi>,
+        val moneyCurrencyId: String? = null
     ) : TransactionUiState {
-        /** Готова ли операция к сохранению с выбранными счётом и категорией. */
-        val isSaveEnabled: Boolean
+        /** Валюта ввода отличается от валюты, в которой будет сохранена операция. */
+        val currencyChangeFrom: String?
+            get() = moneyCurrencyId?.takeIf { it != transaction.currencyId }
+
+        internal val hasValidReferences: Boolean
             get() = accounts.any { it.id == transaction.accountId } &&
                 categories.any { it.id == transaction.category.id }
+
+        /** Готова ли операция к сохранению с выбранными счётом и категорией. */
+        val isSaveEnabled: Boolean
+            get() = hasValidReferences && currencyChangeFrom == null
     }
 
     /**

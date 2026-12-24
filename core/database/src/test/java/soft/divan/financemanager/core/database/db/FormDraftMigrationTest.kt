@@ -28,7 +28,7 @@ class FormDraftMigrationTest {
         val currency = CurrencyEntity("rub", "Рубль")
         withDatabase { db ->
             db.currencyDao().insertCurrencies(listOf(currency))
-            // Остальные таблицы в 10 и 11 совпадают.
+            // Остальные таблицы в 10 и 12 совпадают.
             db.openHelper.writableDatabase.apply {
                 execSQL("DROP TABLE IF EXISTS form_drafts")
                 version = PREVIOUS_VERSION
@@ -44,6 +44,32 @@ class FormDraftMigrationTest {
         }
     }
 
+    @Test
+    fun `migration keeps legacy input and completion markers`() = runTest {
+        withDatabase { db ->
+            db.openHelper.writableDatabase.apply {
+                execSQL("DROP TABLE form_drafts")
+                FormDraftMigration.migrate(this)
+                execSQL(
+                    "INSERT INTO form_drafts (id, kind, recordId, createdAt, amount) " +
+                        "VALUES ('draft', 'account', 'a', '2024-01-01T00:00:00Z', '25.')"
+                )
+                execSQL(
+                    "INSERT INTO form_drafts (id, kind, recordId, createdAt) " +
+                        "VALUES ('done', 'completed', '', '1970-01-01T00:00:00Z')"
+                )
+                version = DRAFT_VERSION
+            }
+        }
+
+        withDatabase { db ->
+            val draft = requireNotNull(db.formDraftDao().find("draft"))
+            assertThat(draft.amount).isEqualTo("25.")
+            assertThat(draft.moneyCurrencyId).isNull()
+            assertThat(db.formDraftDao().find("done")?.kind).isEqualTo("completed")
+        }
+    }
+
     private suspend fun withDatabase(block: suspend (FinanceManagerDatabase) -> Unit) {
         val db = Room.databaseBuilder(context, FinanceManagerDatabase::class.java, DATABASE_NAME)
             .withAppDefaults()
@@ -56,6 +82,7 @@ class FormDraftMigrationTest {
     }
 
     private companion object {
+        const val DRAFT_VERSION = 11
         const val DATABASE_NAME = "form-draft-migration.db"
         const val PREVIOUS_VERSION = 10
     }

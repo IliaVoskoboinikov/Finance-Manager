@@ -15,12 +15,12 @@ typealias DatabaseBuilder = RoomDatabase.Builder<FinanceManagerDatabase>
  *
  * - засев справочника категорий: при создании файла и после деструктивного отката
  *   ([SeedDatabaseCallback]);
- * - миграцию черновиков с версии 10 на 11;
+ * - миграции черновиков с версии 10 на 12;
  * - до релиза — деструктивный откат для версий без пути миграции (FM-107).
  */
 fun DatabaseBuilder.withAppDefaults(): DatabaseBuilder = apply {
     addCallback(SeedDatabaseCallback())
-    addMigrations(FormDraftMigration)
+    addMigrations(FormDraftMigration, DraftMoneyCurrencyMigration)
     fallbackToDestructiveMigration(dropAllTables = true)
 }
 

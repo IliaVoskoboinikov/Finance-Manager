@@ -18,5 +18,6 @@ data class FormDraftEntity(
     val categoryId: String? = null,
     val date: String? = null,
     val time: String? = null,
-    val transactionDate: String? = null
+    val transactionDate: String? = null,
+    val moneyCurrencyId: String? = null
 )

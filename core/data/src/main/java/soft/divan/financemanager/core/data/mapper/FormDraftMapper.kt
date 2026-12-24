@@ -23,7 +23,8 @@ internal fun FormDraft.toEntity(id: String): FormDraftEntity = when (this) {
         createdAt = createdAt.toString(),
         amount = balance,
         text = name,
-        currencyId = currencyId
+        currencyId = currencyId,
+        moneyCurrencyId = moneyCurrencyId
     )
 
     is FormDraft.Transaction -> FormDraftEntity(
@@ -38,7 +39,8 @@ internal fun FormDraft.toEntity(id: String): FormDraftEntity = when (this) {
         categoryId = categoryId,
         date = date?.toString(),
         time = time?.toString(),
-        transactionDate = transactionDate?.toString()
+        transactionDate = transactionDate?.toString(),
+        moneyCurrencyId = moneyCurrencyId
     )
 }
 
@@ -50,7 +52,8 @@ internal fun FormDraftEntity.toDomain(): FormDraft = when (kind) {
         createdAt = Instant.parse(createdAt),
         name = text,
         balance = amount,
-        currencyId = currencyId
+        currencyId = currencyId,
+        moneyCurrencyId = moneyCurrencyId
     )
 
     TRANSACTION -> FormDraft.Transaction(
@@ -63,7 +66,8 @@ internal fun FormDraftEntity.toDomain(): FormDraft = when (kind) {
         date = date?.let(LocalDate::parse),
         time = time?.let(LocalTime::parse),
         comment = text,
-        transactionDate = transactionDate?.let(Instant::parse)
+        transactionDate = transactionDate?.let(Instant::parse),
+        moneyCurrencyId = moneyCurrencyId
     )
 
     else -> error("Unknown form draft kind")

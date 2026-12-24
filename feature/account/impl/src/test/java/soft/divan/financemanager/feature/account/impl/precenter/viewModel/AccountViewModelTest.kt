@@ -250,6 +250,67 @@ class AccountViewModelTest {
         }
 
     @Test
+    fun `a balance edit cannot be saved in a currency changed by sync`() = runTest {
+        coEvery { getAccountByIdUseCase("local-1") } returns DomainResult.Success(domainAccount)
+        coEvery { updateAccountUseCase(any()) } returns DomainResult.Success(Unit)
+        val vm = editModeViewModel()
+        vm.onBalanceInputChanged("25.")
+        coEvery { getAccountByIdUseCase("local-1") } returns
+            DomainResult.Success(domainAccount.copy(currencyId = CurrencySymbol.EUR.id))
+
+        vm.createAccount()
+
+        coVerify(exactly = 0) { updateAccountUseCase(any()) }
+        assertThat(successState(vm).account.balance).isEqualTo("25.")
+        assertThat(successState(vm).account.currencyId).isEqualTo(CurrencySymbol.EUR.id)
+        assertThat(successState(vm).currencyChangeFrom).isEqualTo(domainAccount.currencyId)
+        vm.createAccount()
+        coVerify(exactly = 0) { updateAccountUseCase(any()) }
+        vm.confirmCurrencyChange(CurrencySymbol.EUR.id)
+        vm.createAccount()
+        coVerify(exactly = 1) {
+            updateAccountUseCase(
+                match { it.balance == BigDecimal("25") && it.currencyId == CurrencySymbol.EUR.id }
+            )
+        }
+    }
+
+    @Test
+    fun `zero balance keeps its currency and reverting the balance clears the warning`() = runTest {
+        coEvery { getAccountByIdUseCase("local-1") } returns DomainResult.Success(domainAccount)
+        val handle = SavedStateHandle()
+        editModeViewModel(handle = handle).onBalanceInputChanged("")
+        coEvery { getAccountByIdUseCase("local-1") } returns
+            DomainResult.Success(domainAccount.copy(currencyId = CurrencySymbol.USD.id))
+        val restored = editModeViewModel(handle = restoredHandle(handle))
+        assertThat(successState(restored).account.balance).isEqualTo("0")
+        assertThat(successState(restored).currencyChangeFrom).isEqualTo(domainAccount.currencyId)
+        restored.onBalanceInputChanged("100.5")
+        assertThat(successState(restored).currencyChangeFrom).isNull()
+    }
+
+    @Test
+    fun `restored balance keeps its input currency through a second sync`() = runTest {
+        coEvery { getAccountByIdUseCase("local-1") } returns DomainResult.Success(domainAccount)
+        coEvery { updateAccountUseCase(any()) } returns DomainResult.Success(Unit)
+        val handle = SavedStateHandle()
+        editModeViewModel(handle = handle).onBalanceInputChanged("25.")
+        coEvery { getAccountByIdUseCase("local-1") } returns
+            DomainResult.Success(domainAccount.copy(currencyId = CurrencySymbol.USD.id))
+        val restored = editModeViewModel(handle = restoredHandle(handle))
+        assertThat(successState(restored).currencyChangeFrom).isEqualTo(domainAccount.currencyId)
+        restored.createAccount()
+        coVerify(exactly = 0) { updateAccountUseCase(any()) }
+        restored.confirmCurrencyChange(CurrencySymbol.USD.id)
+        coEvery { getAccountByIdUseCase("local-1") } returns
+            DomainResult.Success(domainAccount.copy(currencyId = CurrencySymbol.EUR.id))
+        restored.createAccount()
+        coVerify(exactly = 0) { updateAccountUseCase(any()) }
+        assertThat(successState(restored).currencyChangeFrom).isEqualTo(CurrencySymbol.USD.id)
+        assertThat(successState(restored).account.currencyId).isEqualTo(CurrencySymbol.EUR.id)
+    }
+
+    @Test
     fun `saving a live name edit preserves a balance updated after loading`() = runTest {
         coEvery { getAccountByIdUseCase("local-1") } returns DomainResult.Success(domainAccount)
         coEvery { updateAccountUseCase(any()) } returns DomainResult.Success(Unit)

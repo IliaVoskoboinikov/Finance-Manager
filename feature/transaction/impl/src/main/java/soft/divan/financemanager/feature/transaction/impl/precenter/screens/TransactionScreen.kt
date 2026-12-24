@@ -73,6 +73,7 @@ import soft.divan.financemanager.feature.transaction.impl.precenter.model.mockTr
 import soft.divan.financemanager.feature.transaction.impl.precenter.model.mockTransactionUiStateSuccess
 import soft.divan.financemanager.feature.transaction.impl.precenter.viewModel.TransactionViewModel
 import soft.divan.financemanager.uikit.components.ContentTextListItem
+import soft.divan.financemanager.uikit.components.MoneyCurrencyNotice
 import soft.divan.financemanager.uikit.components.DeleteButton
 import soft.divan.financemanager.uikit.components.DeleteDialog
 import soft.divan.financemanager.uikit.components.ErrorContent
@@ -102,6 +103,7 @@ private fun TransactionScreenPreview() {
             actions = TransactionActions(
                 onNavigateBack = { },
                 onSave = { },
+                onConfirmCurrency = { },
                 onAmountChange = { },
                 onCommentChange = { },
                 onDateChange = { },
@@ -226,6 +228,7 @@ fun TransactionScreen(
         actions = TransactionActions(
             onNavigateBack = onNavigateBack,
             onSave = viewModel::save,
+            onConfirmCurrency = viewModel::confirmCurrencyChange,
             onAmountChange = viewModel::onAmountInputChanged,
             onCommentChange = viewModel::updateComment,
             onDateChange = viewModel::updateDate,
@@ -390,7 +393,7 @@ fun TransactionForm(
         FMDriver()
         Category(uiState, onClick = { isShowCategorySheet = true })
         FMDriver()
-        Amount(amount = uiState.transaction.amount, onAmountChange = actions.onAmountChange)
+        Amount(uiState, actions)
         FMDriver()
         TransactionDateTime(
             transactionDate = uiState.transaction.transactionDate,
@@ -708,21 +711,37 @@ private fun CategorySheetContent(
 
 @Composable
 private fun Amount(
-    amount: String,
-    onAmountChange: (String) -> Unit
+    uiState: TransactionUiState.Success,
+    actions: TransactionActions
 ) {
+    val amount = uiState.transaction.amount
+    val target = uiState.transaction.currencyId
+    val currencyId = uiState.moneyCurrencyId ?: target
     ListItem(
         modifier = Modifier
             .height(70.dp)
             .fillMaxWidth(),
-        content = { ContentTextListItem(stringResource(R.string.sum)) },
+        content = {
+            val currency = CurrencySymbol.getById(currencyId)?.code ?: currencyId
+            ContentTextListItem("${stringResource(R.string.sum)} $currency".trimEnd())
+        },
         trail = {
             AmountTextField(
                 value = amount,
-                onValueChange = onAmountChange
+                onValueChange = actions.onAmountChange
             )
         }
     )
+    uiState.currencyChangeFrom?.let { from ->
+        if (target.isNotEmpty()) {
+            MoneyCurrencyNotice(
+                from = CurrencySymbol.getById(from)?.code ?: from,
+                to = CurrencySymbol.getById(target)?.code ?: target,
+                value = amount,
+                onConfirm = { actions.onConfirmCurrency(target) }
+            )
+        }
+    }
 }
 
 @Composable

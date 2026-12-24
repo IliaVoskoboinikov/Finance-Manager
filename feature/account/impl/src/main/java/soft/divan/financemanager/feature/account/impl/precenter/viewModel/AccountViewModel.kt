@@ -74,6 +74,8 @@ class AccountViewModel @AssistedInject constructor(
     private var account: AccountUi? = null
     private var storedAccount: AccountUi? = null
     private var restoredEdits: FormDraft.Account? = null
+    private var moneyCurrencyId: String? = null
+    private var pendingCurrencyId: String? = null
     private var hasTransactions: Boolean = false
     private val draftId = savedStateHandle.get<String>(DRAFT_ID_KEY)
         ?: UUID.randomUUID().toString().also { savedStateHandle[DRAFT_ID_KEY] = it }
@@ -102,7 +104,8 @@ class AccountViewModel @AssistedInject constructor(
             AccountUiState.Success(
                 account = currentAccount,
                 mode = mode,
-                hasTransactions = hasTransactions
+                hasTransactions = hasTransactions,
+                moneyCurrencyId = moneyCurrencyId
             )
         }
     }
@@ -138,6 +141,9 @@ class AccountViewModel @AssistedInject constructor(
     }
 
     private fun initForCreate(draft: FormDraft.Account?) {
+        moneyCurrencyId = draft?.inputCurrency()?.takeUnless {
+            draft.balance == "0" && draft.moneyCurrencyId == null
+        }
         val now = clock.instant()
         account = AccountUi(
             id = draft?.recordId ?: UUID.randomUUID().toString(),
@@ -159,6 +165,7 @@ class AccountViewModel @AssistedInject constructor(
                 hasTransactions = hasAccountTransactionsUseCase(accountId).getOrNull() ?: false
                 storedAccount = stored
                 restoredEdits = draft
+                moneyCurrencyId = draft?.inputCurrency()
                 account = stored.copy(
                     name = draft?.name ?: stored.name,
                     balance = draft?.balance ?: stored.balance,
@@ -175,7 +182,8 @@ class AccountViewModel @AssistedInject constructor(
     }
 
     fun onBalanceInputChanged(input: String) {
-        val current = account?.balance ?: "0"
+        val currentAccount = account ?: return
+        val current = currentAccount.balance
 
         val newBalance = when {
             input.isEmpty() -> "0"
@@ -184,11 +192,29 @@ class AccountViewModel @AssistedInject constructor(
             else -> return
         }
 
-        updateDraft { it.copy(balance = newBalance) }
+        if (canWrite() && newBalance != current) {
+            moneyCurrencyId = if (newBalance == storedAccount?.balance) {
+                null
+            } else {
+                moneyCurrencyId ?: currentAccount.currencyId
+            }
+            updateDraft { it.copy(balance = newBalance) }
+        }
     }
 
     fun updateCurrency(currencyId: String) {
         updateDraft { it.copy(currencyId = currencyId) }
+    }
+
+    /** Подтверждает баланс в показанной валюте, только если выбор ещё актуален. */
+    fun confirmCurrencyChange(currencyId: String) {
+        val state = _uiState.value as? AccountUiState.Success ?: return
+        if (!canWrite() || state.currencyChangeFrom == null || currencyId != state.account.currencyId) {
+            return
+        }
+        moneyCurrencyId = currencyId
+        publishSuccess()
+        persistDraft()
     }
 
     private fun updateDraft(transform: (AccountUi) -> AccountUi) {
@@ -211,7 +237,7 @@ class AccountViewModel @AssistedInject constructor(
 
     private fun persistDraft() {
         val current = account ?: return
-        val draft = current.toDraft(storedAccount, restoredEdits)
+        val draft = current.toDraft(storedAccount, restoredEdits, moneyCurrencyId)
         draftJob?.cancel()
         draftJob = viewModelScope.launch {
             drafts.write(draftId, draft).fold(
@@ -239,6 +265,7 @@ class AccountViewModel @AssistedInject constructor(
     }
 
     fun createAccount() {
+        if ((_uiState.value as? AccountUiState.Success)?.currencyChangeFrom != null) return
         launchWrite {
             val current = account ?: return@launchWrite
 
@@ -254,7 +281,7 @@ class AccountViewModel @AssistedInject constructor(
 
                     is AccountMode.Edit -> saveEdit(
                         mode.id,
-                        current.toDraft(storedAccount, restoredEdits),
+                        current.toDraft(storedAccount, restoredEdits, moneyCurrencyId),
                         updatedAt
                     )
                 }
@@ -268,8 +295,17 @@ class AccountViewModel @AssistedInject constructor(
                 },
                 onFailure = {
                     hapticsManager.perform(HapticType.ERROR)
-                    publishSuccess()
-                    events.send(AccountEvent.ShowError(R.string.error_save))
+                    val currencyId = pendingCurrencyId
+                    if (currencyId != null) {
+                        pendingCurrencyId = null
+                        storedAccount = storedAccount?.copy(currencyId = currencyId)
+                        account = current.copy(currencyId = currencyId)
+                        publishSuccess()
+                        persistDraft()
+                    } else {
+                        publishSuccess()
+                        events.send(AccountEvent.ShowError(R.string.error_save))
+                    }
                 }
             )
         }
@@ -281,6 +317,11 @@ class AccountViewModel @AssistedInject constructor(
         updatedAt: Instant
     ): DomainResult<Unit> = getAccountByIdUseCase(id).fold(
         onSuccess = { stored ->
+            val currencyChanged = stored.currencyId != account?.currencyId
+            if (edits.balance != null && edits.currencyId == null && currencyChanged) {
+                pendingCurrencyId = stored.currencyId
+                return@fold DomainResult.Failure(DomainError.OperationNotAllowed)
+            }
             updateAccountUseCase(
                 stored.copy(
                     name = edits.name ?: stored.name,
@@ -324,10 +365,18 @@ class AccountViewModel @AssistedInject constructor(
     }
 }
 
-private fun AccountUi.toDraft(stored: AccountUi?, restored: FormDraft.Account?) = FormDraft.Account(
+private fun AccountUi.toDraft(
+    stored: AccountUi?,
+    restored: FormDraft.Account?,
+    moneyCurrencyId: String?
+) = FormDraft.Account(
     recordId = id,
     createdAt = createdAt,
     name = name.takeUnless { it == stored?.name && restored?.name == null },
     balance = balance.takeUnless { it == stored?.balance && restored?.balance == null },
-    currencyId = currencyId.takeUnless { it == stored?.currencyId && restored?.currencyId == null }
+    currencyId = currencyId.takeUnless { it == stored?.currencyId && restored?.currencyId == null },
+    moneyCurrencyId = moneyCurrencyId
 )
+
+private fun FormDraft.Account.inputCurrency(): String? =
+    balance?.let { moneyCurrencyId.orEmpty() }

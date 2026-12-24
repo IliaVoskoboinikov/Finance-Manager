@@ -20,6 +20,7 @@ Use case-ы модуля: `CreateAccountUseCase`, `UpdateAccountUseCase`, `GetAc
 
 Имя, баланс и валюта восстанавливаются из [локального черновика](../../../docs/form-drafts.md)
 после системного завершения процесса.
+При смене валюты после ввода баланса форма требует подтвердить число в новой валюте.
 
 Модуль реализует `AccountFeatureApi` из `:feature:account:api` и регистрирует экран по
 ключу `AccountKey` в общем `entryProvider` приложения.

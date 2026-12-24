@@ -55,6 +55,7 @@ class FormDraftRepositoryImplTest {
         accountId = "cash",
         categoryId = "books",
         currencyId = "rub",
+        moneyCurrencyId = "usd",
         date = LocalDate.of(2026, 11, 24),
         time = LocalTime.of(10, 30, 45),
         comment = "Книга"

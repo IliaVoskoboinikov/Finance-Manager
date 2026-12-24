@@ -94,6 +94,8 @@ class TransactionViewModel @AssistedInject constructor(
     private var transactionUi: TransactionUi? = null
     private var storedFields: FormDraft.Transaction? = null
     private var restoredEdits: FormDraft.Transaction? = null
+    private var accountSelected = false
+    private var moneyCurrencyId: String? = null
     private var pendingReloadDraft: FormDraft.Transaction? = null
     private var dateEdit: LocalDate? = null
     private var timeEdit: LocalTime? = null
@@ -128,7 +130,8 @@ class TransactionViewModel @AssistedInject constructor(
             TransactionUiState.Success(
                 transaction = currentTransaction,
                 categories = categories,
-                accounts = accounts
+                accounts = accounts,
+                moneyCurrencyId = moneyCurrencyId
             )
         }
     }
@@ -194,7 +197,7 @@ class TransactionViewModel @AssistedInject constructor(
 
                 is TransactionMode.Edit -> {
                     initForEdit(mode.id, draft?.takeIf { it.recordId == mode.id })
-                    transactionUi == null || canSave()
+                    transactionUi == null || hasValidReferences()
                 }
             }
         }
@@ -208,7 +211,7 @@ class TransactionViewModel @AssistedInject constructor(
             return false
         }
         initForCreate(draft)
-        return canSave()
+        return hasValidReferences()
     }
 
     /** Счёт важнее категорий: его пользователь может создать сам, прямо с этого экрана. */
@@ -223,6 +226,9 @@ class TransactionViewModel @AssistedInject constructor(
         val accountId = draft?.accountId ?: accounts.firstOrNull()?.id.orEmpty()
         val categoryId = draft?.categoryId ?: categories.firstOrNull()?.id.orEmpty()
         val account = accounts.firstOrNull { it.id == accountId }
+        moneyCurrencyId = draft?.inputCurrency()?.takeUnless {
+            draft.amount == "0" && draft.moneyCurrencyId == null
+        }
 
         transactionUi = TransactionUi(
             id = draft?.recordId ?: generateUUID(),
@@ -240,7 +246,10 @@ class TransactionViewModel @AssistedInject constructor(
         )
 
         publishSuccess()
-        if (draft == null) persistDraft()
+        if (draft == null || pendingReloadDraft != null) {
+            pendingReloadDraft = null
+            persistDraft()
+        }
     }
 
     private suspend fun initForEdit(id: String, draft: FormDraft.Transaction?) {
@@ -255,6 +264,8 @@ class TransactionViewModel @AssistedInject constructor(
                 val stored = domainTransaction.toUi(findCategory(categoryId))
                 storedFields = stored.toDraft().copy(categoryId = domainTransaction.categoryId)
                 restoredEdits = draft
+                accountSelected = draft?.hasAccountSelection == true
+                moneyCurrencyId = draft?.inputCurrency()
                 dateEdit = draft?.date
                 timeEdit = draft?.time
                 if (draft?.accountId == null || draft.accountId == stored.accountId) {
@@ -270,9 +281,10 @@ class TransactionViewModel @AssistedInject constructor(
     }
 
     private fun restoreDraft(stored: TransactionUi, draft: FormDraft.Transaction): TransactionUi {
-        val accountId = draft.accountId ?: stored.accountId
-        val currencyId = if (draft.hasAccountSelection) {
-            accounts.firstOrNull { it.id == accountId }?.currencyId.orEmpty()
+        // В старом черновике могла остаться только валюта выбранного счёта. Нужен новый выбор.
+        val accountId = if (draft.hasAccountSelection) draft.accountId.orEmpty() else stored.accountId
+        val currencyId = if (draft.usesAccountCurrency) {
+            accountCurrency(accountId).orEmpty()
         } else {
             stored.currencyId
         }
@@ -290,9 +302,8 @@ class TransactionViewModel @AssistedInject constructor(
         if (archived != null && accounts.none { it.id == archived.id }) {
             accounts = accounts + archived
         }
-        val account = accounts.firstOrNull { it.id == current.accountId }
-        val currencyId = if (current.toEditedDraft().hasAccountSelection) {
-            account?.currencyId ?: current.currencyId
+        val currencyId = if (current.toEditedDraft().usesAccountCurrency) {
+            accountCurrency(current.accountId) ?: current.currencyId
         } else {
             current.currencyId
         }
@@ -301,11 +312,14 @@ class TransactionViewModel @AssistedInject constructor(
             currencyId = currencyId
         )
         publishSuccess()
-        return canSave()
+        return hasValidReferences()
     }
 
     private fun findCategory(id: String): CategoryUi =
         categories.firstOrNull { it.id == id } ?: CategoryUi(id = id, name = "", emoji = "")
+
+    private fun accountCurrency(id: String): String? =
+        accounts.firstOrNull { it.id == id }?.currencyId
 
     private fun showLoadError() {
         _uiState.update { TransactionUiState.Error(R.string.error_load_transaction) }
@@ -345,9 +359,8 @@ class TransactionViewModel @AssistedInject constructor(
                 val updatedAt = clock.instant()
                 when (mode) {
                     is TransactionMode.Create -> {
-                        createTransactionAndUpdateAccountUseCase(
-                            current.copy(updatedAt = updatedAt).toDomain()
-                        )
+                        val created = current.copy(updatedAt = updatedAt).toDomain()
+                        saveWithCurrentCurrency(created, current.toEditedDraft())
                     }
 
                     is TransactionMode.Edit -> saveEdit(
@@ -386,10 +399,15 @@ class TransactionViewModel @AssistedInject constructor(
         updatedAt: Instant
     ): DomainResult<Unit> = getTransactionUseCase(current.id).fold(
         onSuccess = { stored ->
-            val updated = edits.applyTo(stored, updatedAt)
+            val merged = edits.applyTo(stored, updatedAt)
+            val updated = if (edits.usesAccountCurrency) {
+                merged.copy(currencyId = accountCurrency(merged.accountLocalId) ?: merged.currencyId)
+            } else {
+                merged
+            }
             when {
                 !matchesFormReferences(updated, current) -> rejectReferenceConflict(edits)
-                edits.hasAccountSelection -> saveWithCurrentCurrency(updated, edits)
+                edits.usesAccountCurrency -> saveWithCurrentCurrency(updated, edits)
                 else -> updateTransactionAndUpdateAccountUseCase(updated)
             }
         },
@@ -409,7 +427,10 @@ class TransactionViewModel @AssistedInject constructor(
     ): DomainResult<Unit> = getAccountByIdUseCase(updated.accountLocalId).fold(
         onSuccess = { account ->
             if (account.currencyId == updated.currencyId) {
-                updateTransactionAndUpdateAccountUseCase(updated)
+                when (mode) {
+                    is TransactionMode.Create -> createTransactionAndUpdateAccountUseCase(updated)
+                    is TransactionMode.Edit -> updateTransactionAndUpdateAccountUseCase(updated)
+                }
             } else {
                 rejectReferenceConflict(edits)
             }
@@ -485,7 +506,8 @@ class TransactionViewModel @AssistedInject constructor(
     }
 
     fun onAmountInputChanged(input: String) {
-        val current = transactionUi?.amount ?: "0"
+        val transaction = transactionUi ?: return
+        val current = transaction.amount
 
         val newAmount = when {
             input.isEmpty() -> "0"
@@ -494,7 +516,14 @@ class TransactionViewModel @AssistedInject constructor(
             else -> return
         }
 
-        updateDraft { it.copy(amount = newAmount) }
+        if (canWrite() && newAmount != current) {
+            moneyCurrencyId = if (newAmount == storedFields?.amount) {
+                null
+            } else {
+                moneyCurrencyId ?: transaction.currencyId
+            }
+            updateDraft { it.copy(amount = newAmount) }
+        }
     }
 
     fun updateCategory(category: CategoryUi) {
@@ -502,14 +531,28 @@ class TransactionViewModel @AssistedInject constructor(
     }
 
     fun updateAccount(account: AccountUi) {
-        updateDraft { it.copy(accountId = account.id, currencyId = account.currencyId) }
+        if (!canWrite()) return
+        accountSelected = true
+        updateDraft(force = true) { it.copy(accountId = account.id, currencyId = account.currencyId) }
     }
 
-    private fun updateDraft(transform: (TransactionUi) -> TransactionUi) {
+    /** Подтверждает сумму в показанной валюте, только если выбор ещё актуален. */
+    fun confirmCurrencyChange(currencyId: String) {
+        val state = _uiState.value as? TransactionUiState.Success ?: return
+        val isCurrentCurrency = currencyId.isNotEmpty() && currencyId == state.transaction.currencyId
+        if (!canWrite() || state.currencyChangeFrom == null || !isCurrentCurrency) {
+            return
+        }
+        moneyCurrencyId = currencyId
+        publishSuccess()
+        persistDraft()
+    }
+
+    private fun updateDraft(force: Boolean = false, transform: (TransactionUi) -> TransactionUi) {
         val current = transactionUi ?: return
         if (!canWrite()) return
         val updated = transform(current)
-        if (updated != current) {
+        if (updated != current || force) {
             restoredEdits = restoredEdits?.let { edits ->
                 edits.copy(
                     amount = edits.amount.takeIf { updated.amount == current.amount },
@@ -548,10 +591,18 @@ class TransactionViewModel @AssistedInject constructor(
     private fun canWrite(): Boolean =
         _uiState.value is TransactionUiState.Success && !isWriteCompleted && writeJob?.isActive != true
 
-    private fun TransactionUi.toEditedDraft() = toDraft(storedFields, restoredEdits).copy(
-        date = dateEdit,
-        time = timeEdit
-    )
+    private fun TransactionUi.toEditedDraft(): FormDraft.Transaction {
+        val includeAccount = accountSelected || mode is TransactionMode.Create
+        val draft = toDraft(storedFields, restoredEdits, includeAccount)
+        return draft.copy(
+            moneyCurrencyId = moneyCurrencyId.takeIf { draft.amount != null },
+            date = dateEdit,
+            time = timeEdit
+        )
+    }
+
+    private fun hasValidReferences(): Boolean =
+        (_uiState.value as? TransactionUiState.Success)?.hasValidReferences == true
 
     private fun canSave(): Boolean =
         (_uiState.value as? TransactionUiState.Success)?.isSaveEnabled == true
@@ -591,17 +642,15 @@ class TransactionViewModel @AssistedInject constructor(
 
 private fun TransactionUi.toDraft(
     stored: FormDraft.Transaction? = null,
-    restored: FormDraft.Transaction? = null
+    restored: FormDraft.Transaction? = null,
+    includeAccount: Boolean = true
 ) = FormDraft.Transaction(
     recordId = id,
     createdAt = createdAt,
     amount = amount.takeUnless { it == stored?.amount && restored?.amount == null },
-    accountId = accountId.takeUnless { it == stored?.accountId && restored?.accountId == null },
+    accountId = accountId.takeIf { includeAccount },
     categoryId = category.id.takeUnless { it == stored?.categoryId && restored?.categoryId == null },
-    currencyId = currencyId.takeUnless {
-        stored != null && accountId == stored.accountId && it == stored.currencyId &&
-            restored?.accountId == null && restored?.currencyId == null
-    },
+    currencyId = currencyId.takeIf { includeAccount },
     date = UiDateFormatter.toLocalDateTime(transactionDate).toLocalDate()
         .takeUnless { it == stored?.date },
     time = UiDateFormatter.toLocalDateTime(transactionDate).toLocalTime()
@@ -612,6 +661,12 @@ private fun TransactionUi.toDraft(
 
 private val FormDraft.Transaction.hasAccountSelection: Boolean
     get() = accountId != null || currencyId != null
+
+private val FormDraft.Transaction.usesAccountCurrency: Boolean
+    get() = hasAccountSelection || amount != null
+
+private fun FormDraft.Transaction.inputCurrency(): String? =
+    amount?.let { moneyCurrencyId.orEmpty() }
 
 private fun FormDraft.Transaction.applyDateTime(stored: Instant): Instant =
     applyDateTime(stored, date, time)

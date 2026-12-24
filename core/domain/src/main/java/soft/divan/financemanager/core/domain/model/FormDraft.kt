@@ -18,7 +18,8 @@ sealed interface FormDraft {
         val createdAt: Instant,
         val name: String?,
         val balance: String?,
-        val currencyId: String?
+        val currencyId: String?,
+        val moneyCurrencyId: String? = null
     ) : FormDraft
 
     /** Черновик операции. Значения справочников восстанавливаются по идентификаторам. */
@@ -33,6 +34,7 @@ sealed interface FormDraft {
         val date: LocalDate?,
         val time: LocalTime?,
         val comment: String?,
-        val transactionDate: Instant? = null
+        val transactionDate: Instant? = null,
+        val moneyCurrencyId: String? = null
     ) : FormDraft
 }

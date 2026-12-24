@@ -32,8 +32,8 @@ import soft.divan.financemanager.core.database.util.Converters
     // Версия 8: барьер порядка ищет предшественников по entityLocalId — сменились индексы outbox.
     // Версия 9: в outbox добавлен formerDependencyKey — старый счёт переносимой транзакции.
     // Версия 10: из transactions удалён accountServerId — id счёта для запроса берётся из строки счёта.
-    // Версия 11: добавлена таблица локальных черновиков.
-    version = 11,
+    // Версия 12: валюта денежного ввода хранится отдельно от валюты счёта.
+    version = 12,
     exportSchema = true
 )
 @TypeConverters(Converters::class)

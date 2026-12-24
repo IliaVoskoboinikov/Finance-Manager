@@ -109,6 +109,7 @@ abstract class TransactionViewModelTestFixture {
         every { getCategoriesUseCase(any()) } returns
             flowOf(DomainResult.Success(listOf(category)))
         every { getAccountsUseCase() } returns flowOf(DomainResult.Success(listOf(account)))
+        coEvery { getAccountByIdUseCase(account.id) } returns DomainResult.Success(account)
     }
 
     @After
