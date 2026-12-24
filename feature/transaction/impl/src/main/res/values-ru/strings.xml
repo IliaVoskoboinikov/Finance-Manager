@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="error_save_draft">Не удалось сохранить черновик</string>
     <string name="my_expenses">Мои расходы</string>
     <string name="my_income">Мои доходы</string>
     <string name="select_category">Выберите категорию</string>
@@ -11,6 +12,7 @@
     <string name="time">Время</string>
     <string name="comment">Комментрарий</string>
     <string name="error_save">Ошибка сохранения</string>
+    <string name="error_transaction_changed">Операция обновилась. Проверьте счёт, валюту и категорию перед повторным сохранением.</string>
     <string name="fail_delete_transaction">Не удалось удалить транзакцию</string>
     <string name="error_load_transaction">Не удалось загрузить транзакцию</string>
     <string name="archived_account_suffix"> (архив)</string>

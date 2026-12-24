@@ -19,9 +19,10 @@ import androidx.compose.ui.unit.dp
 import soft.divan.financemanager.core.uikit.R
 
 @Composable
-fun SaveButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
+fun SaveButton(onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
     Button(
         onClick = onClick,
+        enabled = enabled,
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp)

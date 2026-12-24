@@ -1,5 +1,7 @@
 package soft.divan.financemanager.feature.account.impl.precenter.viewModel
 
+import androidx.lifecycle.SavedStateHandle
+
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockk
@@ -12,7 +14,9 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.assertj.core.api.Assertions.assertThat
@@ -22,7 +26,11 @@ import org.junit.Test
 import soft.divan.financemanager.core.domain.error.DomainError
 import soft.divan.financemanager.core.domain.model.Account
 import soft.divan.financemanager.core.domain.model.CurrencySymbol
+import soft.divan.financemanager.core.domain.model.FormDraft
+import soft.divan.financemanager.core.domain.repository.FormDraftRepository
 import soft.divan.financemanager.core.domain.result.DomainResult
+import soft.divan.financemanager.core.domain.result.onSuccess
+import soft.divan.financemanager.feature.account.impl.R
 import soft.divan.financemanager.feature.account.impl.domain.usecase.CreateAccountUseCase
 import soft.divan.financemanager.feature.account.impl.domain.usecase.DeleteAccountUseCase
 import soft.divan.financemanager.feature.account.impl.domain.usecase.GetAccountByIdUseCase
@@ -42,10 +50,7 @@ import java.util.UUID
 /**
  * Тесты [AccountViewModel].
  *
- * `uiState` собирается через `onStart { loadAccount() }` + `stateIn(WhileSubscribed)`, поэтому
- * загрузка стартует только при наличии подписчика — тесты подписываются хелпером [subscribe]
- * и отменяют коллектор в конце. `Dispatchers.Main` подменяется на [UnconfinedTestDispatcher]
- * в [setUp]/[tearDown]. Одноразовые эффекты (навигация/тосты) проверяются через `eventFlow`.
+ * Одноразовые эффекты (навигация/тосты) проверяются через `eventFlow`.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class AccountViewModelTest {
@@ -58,6 +63,8 @@ class AccountViewModelTest {
     private val hapticsManager = mockk<HapticsManager>(relaxUnitFun = true)
     private val now = Instant.parse("2024-06-01T08:15:30.250Z")
     private val clock = Clock.fixed(now, ZoneOffset.UTC)
+    private val drafts = mockk<FormDraftRepository>(relaxUnitFun = true)
+    private val storedDrafts = mutableMapOf<String, FormDraft>()
 
     private val domainAccount = Account(
         id = "local-1",
@@ -71,6 +78,19 @@ class AccountViewModelTest {
     @Before
     fun setUp() {
         Dispatchers.setMain(UnconfinedTestDispatcher())
+        coEvery { drafts.read(any()) } answers {
+            DomainResult.Success(storedDrafts[firstArg<String>()])
+        }
+        coEvery { drafts.write(any(), any()) } answers {
+            storedDrafts[firstArg()] = secondArg()
+            DomainResult.Success(Unit)
+        }
+        coEvery { drafts.complete(any(), any()) } coAnswers {
+            val id = firstArg<String>()
+            secondArg<suspend () -> DomainResult<Unit>>().invoke().onSuccess {
+                storedDrafts[id] = FormDraft.Completed
+            }
+        }
         coEvery { hasAccountTransactionsUseCase(any()) } returns DomainResult.Success(false)
     }
 
@@ -79,18 +99,15 @@ class AccountViewModelTest {
         Dispatchers.resetMain()
     }
 
-    private fun createModeViewModel() = AccountViewModel(
-        createAccountUseCase = createAccountUseCase,
-        updateAccountUseCase = updateAccountUseCase,
-        getAccountByIdUseCase = getAccountByIdUseCase,
-        deleteAccountUseCase = deleteAccountUseCase,
-        hasAccountTransactionsUseCase = hasAccountTransactionsUseCase,
-        hapticsManager = hapticsManager,
-        clock = clock,
-        accountId = null
-    )
+    private fun createModeViewModel(handle: SavedStateHandle = SavedStateHandle()) =
+        viewModel(null, handle)
 
-    private fun editModeViewModel(id: String = "local-1") = AccountViewModel(
+    private fun editModeViewModel(
+        id: String = "local-1",
+        handle: SavedStateHandle = SavedStateHandle()
+    ) = viewModel(id, handle)
+
+    private fun viewModel(id: String?, handle: SavedStateHandle) = AccountViewModel(
         createAccountUseCase = createAccountUseCase,
         updateAccountUseCase = updateAccountUseCase,
         getAccountByIdUseCase = getAccountByIdUseCase,
@@ -98,10 +115,11 @@ class AccountViewModelTest {
         hasAccountTransactionsUseCase = hasAccountTransactionsUseCase,
         hapticsManager = hapticsManager,
         clock = clock,
+        savedStateHandle = handle,
+        drafts = drafts,
         accountId = id
-    )
+    ).also { it.loadAccount() }
 
-    /** Подписка на uiState, чтобы сработал onStart { loadAccount() }. */
     private fun CoroutineScope.subscribe(vm: AccountViewModel): Job =
         launch(UnconfinedTestDispatcher()) { vm.uiState.collect {} }
 
@@ -109,6 +127,226 @@ class AccountViewModelTest {
         vm.uiState.value as AccountUiState.Success
 
     /* ---------- create mode ---------- */
+
+    @Test
+    fun `create form survives a gap between state collectors`() = runTest {
+        val vm = createModeViewModel()
+        val firstCollector = subscribe(vm)
+        vm.updateName("Поездки")
+        vm.onBalanceInputChanged("25.")
+        val draft = successState(vm).account
+        firstCollector.cancel()
+        advanceTimeBy(6_000)
+
+        val secondCollector = subscribe(vm)
+        vm.loadAccount()
+        runCurrent()
+
+        assertThat(successState(vm).account).isEqualTo(draft)
+        secondCollector.cancel()
+    }
+
+    private fun restoredHandle(handle: SavedStateHandle): SavedStateHandle {
+        val key = AccountViewModel.DRAFT_ID_KEY
+        assertThat(handle.keys()).containsExactly(key)
+        return SavedStateHandle(mapOf(key to handle.get<String>(key)))
+    }
+
+    @Test
+    fun `create form restores UUID and raw input into a new ViewModel`() = runTest {
+        val handle = SavedStateHandle()
+        val original = createModeViewModel(handle)
+        original.updateName("Поездки")
+        original.onBalanceInputChanged("25.")
+        original.updateCurrency(CurrencySymbol.USD.id)
+
+        val restored = createModeViewModel(restoredHandle(handle))
+
+        assertThat(successState(restored).account).isEqualTo(successState(original).account)
+    }
+
+    @Test
+    fun `restoring a completed create form closes it without saving again`() = runTest {
+        coEvery { createAccountUseCase(any()) } returns DomainResult.Success(Unit)
+        val handle = SavedStateHandle()
+        val original = createModeViewModel(handle)
+        original.updateName("Резерв")
+        original.createAccount()
+
+        val restored = createModeViewModel(restoredHandle(handle))
+        val events = mutableListOf<AccountEvent>()
+        val listener = launch(UnconfinedTestDispatcher()) { restored.eventFlow.collect { events += it } }
+        restored.createAccount()
+
+        assertThat(events).containsExactly(AccountEvent.Saved)
+        coVerify(exactly = 1) { createAccountUseCase(any()) }
+        listener.cancel()
+    }
+
+    @Test
+    fun `completion is replayed to the same ViewModel after collector cancellation`() = runTest {
+        coEvery { createAccountUseCase(any()) } returns DomainResult.Success(Unit)
+        val vm = createModeViewModel()
+        val firstEvents = mutableListOf<AccountEvent>()
+        val first = launch(UnconfinedTestDispatcher()) { vm.eventFlow.collect { firstEvents += it } }
+        vm.createAccount()
+        runCurrent()
+        assertThat(firstEvents).containsExactly(AccountEvent.Saved)
+        first.cancel()
+
+        val newEvents = mutableListOf<AccountEvent>()
+        val second = launch(UnconfinedTestDispatcher()) { vm.eventFlow.collect { newEvents += it } }
+        runCurrent()
+        assertThat(newEvents).containsExactly(AccountEvent.Saved)
+        coVerify(exactly = 1) { createAccountUseCase(any()) }
+        second.cancel()
+    }
+
+    @Test
+    fun `edit form restores input and reloads the account restrictions`() = runTest {
+        coEvery { getAccountByIdUseCase("local-1") } returns DomainResult.Success(domainAccount)
+        val handle = SavedStateHandle()
+        val original = editModeViewModel(handle = handle)
+        original.updateName("Резерв")
+        original.onBalanceInputChanged("0.50")
+        coEvery { hasAccountTransactionsUseCase("local-1") } returns DomainResult.Success(true)
+
+        val restored = editModeViewModel(handle = restoredHandle(handle))
+
+        assertThat(successState(restored).account).isEqualTo(successState(original).account)
+        assertThat(successState(restored).hasTransactions).isTrue()
+    }
+
+    @Test
+    fun `edit restores the name without undoing a balance update in the database`() = runTest {
+        coEvery { getAccountByIdUseCase("local-1") } returns DomainResult.Success(domainAccount)
+        val handle = SavedStateHandle()
+        editModeViewModel(handle = handle).updateName("Резерв")
+        coEvery { getAccountByIdUseCase("local-1") } returns
+            DomainResult.Success(domainAccount.copy(balance = BigDecimal("200")))
+
+        val restored = editModeViewModel(handle = restoredHandle(handle))
+
+        assertThat(successState(restored).account.name).isEqualTo("Резерв")
+        assertThat(successState(restored).account.balance).isEqualTo("200")
+    }
+
+    @Test
+    fun `restored name edit survives later sync even if its value matched during restoration`() =
+        runTest {
+            coEvery { getAccountByIdUseCase("local-1") } returns DomainResult.Success(domainAccount)
+            coEvery { updateAccountUseCase(any()) } returns DomainResult.Success(Unit)
+            val handle = SavedStateHandle()
+            editModeViewModel(handle = handle).updateName("Резерв")
+            coEvery { getAccountByIdUseCase("local-1") } returns
+                DomainResult.Success(domainAccount.copy(name = "Резерв"))
+            val restored = editModeViewModel(handle = restoredHandle(handle))
+            coEvery { getAccountByIdUseCase("local-1") } returns
+                DomainResult.Success(domainAccount.copy(name = "Синхронизация"))
+
+            restored.createAccount()
+
+            coVerify(exactly = 1) { updateAccountUseCase(match { it.name == "Резерв" }) }
+        }
+
+    @Test
+    fun `a balance edit cannot be saved in a currency changed by sync`() = runTest {
+        coEvery { getAccountByIdUseCase("local-1") } returns DomainResult.Success(domainAccount)
+        coEvery { updateAccountUseCase(any()) } returns DomainResult.Success(Unit)
+        val vm = editModeViewModel()
+        vm.onBalanceInputChanged("25.")
+        coEvery { getAccountByIdUseCase("local-1") } returns
+            DomainResult.Success(domainAccount.copy(currencyId = CurrencySymbol.EUR.id))
+
+        vm.createAccount()
+
+        coVerify(exactly = 0) { updateAccountUseCase(any()) }
+        assertThat(successState(vm).account.balance).isEqualTo("25.")
+        assertThat(successState(vm).account.currencyId).isEqualTo(CurrencySymbol.EUR.id)
+        assertThat(successState(vm).currencyChangeFrom).isEqualTo(domainAccount.currencyId)
+        vm.createAccount()
+        coVerify(exactly = 0) { updateAccountUseCase(any()) }
+        vm.confirmCurrencyChange(CurrencySymbol.EUR.id)
+        vm.createAccount()
+        coVerify(exactly = 1) {
+            updateAccountUseCase(
+                match { it.balance == BigDecimal("25") && it.currencyId == CurrencySymbol.EUR.id }
+            )
+        }
+    }
+
+    @Test
+    fun `zero balance keeps its currency and reverting the balance clears the warning`() = runTest {
+        coEvery { getAccountByIdUseCase("local-1") } returns DomainResult.Success(domainAccount)
+        val handle = SavedStateHandle()
+        editModeViewModel(handle = handle).onBalanceInputChanged("")
+        coEvery { getAccountByIdUseCase("local-1") } returns
+            DomainResult.Success(domainAccount.copy(currencyId = CurrencySymbol.USD.id))
+        val restored = editModeViewModel(handle = restoredHandle(handle))
+        assertThat(successState(restored).account.balance).isEqualTo("0")
+        assertThat(successState(restored).currencyChangeFrom).isEqualTo(domainAccount.currencyId)
+        restored.onBalanceInputChanged("100.5")
+        assertThat(successState(restored).currencyChangeFrom).isNull()
+    }
+
+    @Test
+    fun `restored balance keeps its input currency through a second sync`() = runTest {
+        coEvery { getAccountByIdUseCase("local-1") } returns DomainResult.Success(domainAccount)
+        coEvery { updateAccountUseCase(any()) } returns DomainResult.Success(Unit)
+        val handle = SavedStateHandle()
+        editModeViewModel(handle = handle).onBalanceInputChanged("25.")
+        coEvery { getAccountByIdUseCase("local-1") } returns
+            DomainResult.Success(domainAccount.copy(currencyId = CurrencySymbol.USD.id))
+        val restored = editModeViewModel(handle = restoredHandle(handle))
+        assertThat(successState(restored).currencyChangeFrom).isEqualTo(domainAccount.currencyId)
+        restored.createAccount()
+        coVerify(exactly = 0) { updateAccountUseCase(any()) }
+        restored.confirmCurrencyChange(CurrencySymbol.USD.id)
+        coEvery { getAccountByIdUseCase("local-1") } returns
+            DomainResult.Success(domainAccount.copy(currencyId = CurrencySymbol.EUR.id))
+        restored.createAccount()
+        coVerify(exactly = 0) { updateAccountUseCase(any()) }
+        assertThat(successState(restored).currencyChangeFrom).isEqualTo(CurrencySymbol.USD.id)
+        assertThat(successState(restored).account.currencyId).isEqualTo(CurrencySymbol.EUR.id)
+    }
+
+    @Test
+    fun `saving a live name edit preserves a balance updated after loading`() = runTest {
+        coEvery { getAccountByIdUseCase("local-1") } returns DomainResult.Success(domainAccount)
+        coEvery { updateAccountUseCase(any()) } returns DomainResult.Success(Unit)
+        val vm = editModeViewModel()
+        val firstCollector = subscribe(vm)
+        vm.updateName("Резерв")
+        firstCollector.cancel()
+        advanceTimeBy(6_000)
+        coEvery { getAccountByIdUseCase("local-1") } returns
+            DomainResult.Success(domainAccount.copy(balance = BigDecimal("200")))
+
+        val secondCollector = subscribe(vm)
+        vm.loadAccount()
+        assertThat(successState(vm).account.name).isEqualTo("Резерв")
+        vm.createAccount()
+
+        coVerify(exactly = 1) {
+            updateAccountUseCase(match { it.name == "Резерв" && it.balance == BigDecimal("200") })
+        }
+        secondCollector.cancel()
+    }
+
+    @Test
+    fun `draft storage failure reports once and keeps the latest name in memory`() = runTest {
+        val vm = createModeViewModel()
+        coEvery { drafts.write(any(), any()) } returns DomainResult.Failure(DomainError.Unknown(null))
+        val events = mutableListOf<AccountEvent>()
+        val listener = launch(UnconfinedTestDispatcher()) { vm.eventFlow.collect { events += it } }
+
+        vm.updateName("Новый")
+        vm.updateName("Новый счёт")
+
+        assertThat(successState(vm).account.name).isEqualTo("Новый счёт")
+        assertThat(events).containsExactly(AccountEvent.ShowError(R.string.error_save_draft))
+        listener.cancel()
+    }
 
     @Test
     fun `create mode starts with blank account and RUB currency`() = runTest {

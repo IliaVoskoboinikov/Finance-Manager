@@ -1,9 +1,9 @@
 package soft.divan.financemanager.core.database.db
 
-import soft.divan.financemanager.core.database.holder.DatabaseFiles
-import androidx.room.Room
 import android.content.Context
+import androidx.room.Room
 import androidx.room.RoomDatabase
+import soft.divan.financemanager.core.database.holder.DatabaseFiles
 import soft.divan.financemanager.core.database.seed.SeedDatabaseCallback
 
 /** Сборщик базы приложения. */
@@ -15,11 +15,12 @@ typealias DatabaseBuilder = RoomDatabase.Builder<FinanceManagerDatabase>
  *
  * - засев справочника категорий: при создании файла и после деструктивного отката
  *   ([SeedDatabaseCallback]);
- * - до релиза — деструктивный откат при смене версии: реальных пользователей нет, данные
- *   залогиненного вернутся с сервера. Настоящие миграции с тестами — до релиза (FM-107).
+ * - миграции черновиков с версии 10 на 12;
+ * - до релиза — деструктивный откат для версий без пути миграции (FM-107).
  */
 fun DatabaseBuilder.withAppDefaults(): DatabaseBuilder = apply {
     addCallback(SeedDatabaseCallback())
+    addMigrations(FormDraftMigration, DraftMoneyCurrencyMigration)
     fallbackToDestructiveMigration(dropAllTables = true)
 }
 

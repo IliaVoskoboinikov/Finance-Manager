@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="error_save_draft">Не удалось сохранить черновик</string>
     <string name="create_account">Создание счета</string>
     <string name="edit_account">Изменить счет</string>
     <string name="currency">Валюта</string>

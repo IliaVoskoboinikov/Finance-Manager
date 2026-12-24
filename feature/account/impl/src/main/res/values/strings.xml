@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="error_save_draft">Couldn’t save the draft</string>
     <string name="create_account">Creating an invoice</string>
     <string name="edit_account">Change account</string>
     <string name="currency">Currency</string>
