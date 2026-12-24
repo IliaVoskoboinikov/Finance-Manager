@@ -22,7 +22,9 @@ class UnlockWithPinUseCaseImpl @Inject constructor(
         when (val result = localData.unlockWithPin(pin)) {
             PinUnlockResult.Success -> PinCheckResult.Correct
 
-            PinUnlockResult.NotRequired -> checkHash(pin)
+            PinUnlockResult.NotRequired -> withContext(ioDispatcher) {
+                securityRepository.unlockUiWithPin(pin)
+            }
 
             is PinUnlockResult.WrongPin -> PinCheckResult.Wrong(result.lockout.toStatus())
 
@@ -37,12 +39,9 @@ class UnlockWithPinUseCaseImpl @Inject constructor(
             }
         }
 
-    private suspend fun checkHash(pin: String): PinCheckResult =
-        if (withContext(ioDispatcher) { securityRepository.verifyPin(pin) }) {
-            PinCheckResult.Correct
-        } else {
-            PinCheckResult.Wrong(PinLockStatus.UNLIMITED)
-        }
+    override suspend fun resetUiPinAttempts() = withContext(ioDispatcher) {
+        securityRepository.resetUiPinAttempts()
+    }
 }
 
 /** Учёт попыток хранилища ключей → состояние замка для экрана. */

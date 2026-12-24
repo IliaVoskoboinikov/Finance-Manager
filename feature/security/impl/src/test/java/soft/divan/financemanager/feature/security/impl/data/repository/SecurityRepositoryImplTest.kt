@@ -12,13 +12,24 @@ import org.assertj.core.api.Assertions.assertThat
 import org.junit.After
 import org.junit.Before
 import org.junit.Test
+import soft.divan.financemanager.core.security.keyset.PinAttemptPolicy
+import soft.divan.financemanager.core.security.keyset.PinAttempts
 import soft.divan.financemanager.feature.security.impl.data.crypto.PinHasher
 import soft.divan.financemanager.feature.security.impl.data.sourse.SecurityLocalDataSource
+import soft.divan.financemanager.feature.security.impl.domain.model.PinCheckResult
+import soft.divan.financemanager.feature.security.impl.domain.model.PinLockStatus
+import java.time.Clock
+import java.time.Instant
+import java.time.ZoneOffset
 
 class SecurityRepositoryImplTest {
 
     private val dataSource = mockk<SecurityLocalDataSource>(relaxed = true)
-    private val repository = SecurityRepositoryImpl(dataSource)
+    private val now = Instant.parse("2026-09-01T12:00:00Z")
+    private val clock = Clock.fixed(now, ZoneOffset.UTC)
+    private var elapsed = 0L
+    private val policy = PinAttemptPolicy(clock) { elapsed }
+    private val repository = SecurityRepositoryImpl(dataSource, policy)
 
     @Before
     fun setup() {
@@ -86,8 +97,75 @@ class SecurityRepositoryImplTest {
         assertThat(repository.observePinSet().first()).isTrue()
     }
 
+    @Test
+    fun `ui lock increases pauses and repeats the maximum until success`() {
+        var attempts = PinAttempts()
+        every { dataSource.readPinAttempts() } answers { attempts }
+        every { dataSource.writePinAttempts(any()) } answers {
+            attempts = firstArg()
+            true
+        }
+        every { dataSource.getPin() } returns HASH
+        every { PinHasher.verify(WRONG, HASH) } returns false
+        every { PinHasher.verify(PIN, HASH) } returns true
+
+        repeat(PinAttemptPolicy.FREE_FAILURES) {
+            assertThat(repository.unlockUiWithPin(WRONG))
+                .isEqualTo(PinCheckResult.Wrong(PinLockStatus.UNLIMITED))
+        }
+        val pauses = PinAttemptPolicy.LOCKOUTS + PinAttemptPolicy.LOCKOUTS.last()
+        pauses.forEach { pause ->
+            val status = PinLockStatus(lockedUntil = now + pause)
+            assertThat(repository.unlockUiWithPin(WRONG)).isEqualTo(PinCheckResult.Wrong(status))
+            val reopened = SecurityRepositoryImpl(dataSource, policy)
+            assertThat(reopened.uiPinLockStatus()).isEqualTo(status)
+            assertThat(reopened.unlockUiWithPin(PIN)).isEqualTo(PinCheckResult.LockedOut(status))
+            elapsed += pause.toMillis()
+        }
+        verify(exactly = 0) { PinHasher.verify(PIN, HASH) }
+        assertThat(repository.unlockUiWithPin(PIN)).isEqualTo(PinCheckResult.Correct)
+        assertThat(attempts).isEqualTo(PinAttempts())
+        assertThat(repository.unlockUiWithPin(WRONG))
+            .isEqualTo(PinCheckResult.Wrong(PinLockStatus.UNLIMITED))
+        verify(exactly = 0) { dataSource.deletePin() }
+    }
+
+    @Test
+    fun `attempt is persisted before checking the hash`() {
+        every { dataSource.readPinAttempts() } returns PinAttempts()
+        every { dataSource.writePinAttempts(any()) } returns true
+        every { dataSource.getPin() } returns HASH
+        every { PinHasher.verify(WRONG, HASH) } answers {
+            verify { dataSource.writePinAttempts(any()) }
+            false
+        }
+
+        repository.unlockUiWithPin(WRONG)
+    }
+
+    @Test
+    fun `failed attempt persistence prevents pin verification`() {
+        every { dataSource.readPinAttempts() } returns PinAttempts()
+        every { dataSource.writePinAttempts(any()) } returns false
+
+        assertThat(repository.unlockUiWithPin(PIN)).isEqualTo(PinCheckResult.StorageError)
+        verify(exactly = 0) { dataSource.getPin() }
+    }
+
+    @Test
+    fun `failed reset after correct pin keeps the lock`() {
+        every { dataSource.readPinAttempts() } returns PinAttempts()
+        every { dataSource.writePinAttempts(any()) } returns true
+        every { dataSource.writePinAttempts(PinAttempts()) } returns false
+        every { dataSource.getPin() } returns HASH
+        every { PinHasher.verify(PIN, HASH) } returns true
+
+        assertThat(repository.unlockUiWithPin(PIN)).isEqualTo(PinCheckResult.StorageError)
+    }
+
     private companion object {
         const val PIN = "1234"
+        const val WRONG = "4321"
         const val HASH = "salt:hash"
     }
 }

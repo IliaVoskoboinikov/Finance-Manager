@@ -50,6 +50,7 @@ private fun PreviewPinEntryCommonScreen() {
  * запрос с шифром или без решает вызывающий.
  *
  * @param enabled `false` — ввод запрещён: пауза после ошибок или идёт проверка.
+ * @param biometricEnabled Доступность кнопки биометрии при блокировке цифровых клавиш.
  * @param footer Под клавиатурой — например, «Забыл PIN?».
  */
 @Composable
@@ -63,6 +64,7 @@ fun PinEntryCommonScreen(
     enabled: Boolean = true,
     onBackspaceClick: () -> Unit = {},
     onFingerprintClick: () -> Unit = {},
+    biometricEnabled: Boolean = enabled,
     footer: @Composable ColumnScope.() -> Unit = {}
 ) {
     val inputPin = remember { mutableStateListOf<Int>() }
@@ -102,6 +104,7 @@ fun PinEntryCommonScreen(
         Keyboard(
             showBiometricButton = showBiometricButton,
             enabled = enabled,
+            biometricEnabled = biometricEnabled,
             onNumberClick = { number ->
                 if (inputPin.size < pinSize) inputPin.add(number.toInt())
             },

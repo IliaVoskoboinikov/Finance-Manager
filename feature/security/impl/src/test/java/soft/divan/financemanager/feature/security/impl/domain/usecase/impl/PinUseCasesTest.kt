@@ -6,6 +6,8 @@ import io.mockk.coVerify
 import io.mockk.coVerifyOrder
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.mockkObject
+import io.mockk.unmockkObject
 import io.mockk.verify
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
@@ -17,11 +19,17 @@ import soft.divan.financemanager.core.domain.model.PinUnlockResult
 import soft.divan.financemanager.core.domain.model.ProtectionChangeResult
 import soft.divan.financemanager.core.domain.repository.DataProtectionRepository
 import soft.divan.financemanager.core.domain.repository.LocalDataAccessRepository
+import soft.divan.financemanager.core.security.keyset.PinAttemptPolicy
+import soft.divan.financemanager.core.security.keyset.PinAttempts
+import soft.divan.financemanager.feature.security.impl.data.crypto.PinHasher
+import soft.divan.financemanager.feature.security.impl.data.repository.SecurityRepositoryImpl
+import soft.divan.financemanager.feature.security.impl.data.sourse.SecurityLocalDataSource
 import soft.divan.financemanager.feature.security.impl.domain.model.DeletePinResult
 import soft.divan.financemanager.feature.security.impl.domain.model.PinCheckResult
 import soft.divan.financemanager.feature.security.impl.domain.model.PinLockStatus
 import soft.divan.financemanager.feature.security.impl.domain.repository.SecurityRepository
 import java.time.Instant
+import java.time.Clock
 
 class PinUseCasesTest {
 
@@ -43,11 +51,38 @@ class PinUseCasesTest {
     @Test
     fun `below the pin level the hash is the lock`() = runTest {
         coEvery { localData.unlockWithPin(any()) } returns PinUnlockResult.NotRequired
-        every { securityRepository.verifyPin(PIN) } returns true
-        every { securityRepository.verifyPin(WRONG) } returns false
+        every { securityRepository.unlockUiWithPin(PIN) } returns PinCheckResult.Correct
+        every { securityRepository.unlockUiWithPin(WRONG) } returns
+            PinCheckResult.Wrong(PinLockStatus.UNLIMITED)
 
         assertThat(unlock(PIN)).isEqualTo(PinCheckResult.Correct)
         assertThat(unlock(WRONG)).isEqualTo(PinCheckResult.Wrong(PinLockStatus.UNLIMITED))
+    }
+
+    @Test
+    fun `below the pin level five failures block even a correct pin`() = runTest {
+        coEvery { localData.unlockWithPin(any()) } returns PinUnlockResult.NotRequired
+        val dataSource = mockk<SecurityLocalDataSource>()
+        var attempts = PinAttempts()
+        every { dataSource.readPinAttempts() } answers { attempts }
+        every { dataSource.writePinAttempts(any()) } answers {
+            attempts = firstArg()
+            true
+        }
+        every { dataSource.getPin() } returns "hash"
+        val repository = SecurityRepositoryImpl(dataSource, PinAttemptPolicy(Clock.systemUTC()) { 0L })
+        val unlock = UnlockWithPinUseCaseImpl(localData, repository, io)
+
+        mockkObject(PinHasher)
+        try {
+            every { PinHasher.verify(WRONG, "hash") } returns false
+            every { PinHasher.verify(PIN, "hash") } returns true
+            repeat(5) { unlock(WRONG) }
+
+            assertThat(unlock(PIN)).isInstanceOf(PinCheckResult.LockedOut::class.java)
+        } finally {
+            unmockkObject(PinHasher)
+        }
     }
 
     @Test
@@ -78,15 +113,19 @@ class PinUseCasesTest {
     }
 
     @Test
-    fun `lock status is counted only at the pin level`() = runTest {
-        val status = GetPinLockStatusUseCaseImpl(protection, localData)
+    fun `lock status reads attempts for each protection level`() = runTest {
+        val status = GetPinLockStatusUseCaseImpl(protection, localData, securityRepository, io)
         coEvery { localData.pinLockout() } returns PinLockout(attemptsLeft = 4)
 
         coEvery { protection.currentLevel() } returns DataProtectionLevel.PIN
         assertThat(status()).isEqualTo(PinLockStatus(attemptsLeft = 4))
 
         coEvery { protection.currentLevel() } returns DataProtectionLevel.DEVICE
-        assertThat(status()).isEqualTo(PinLockStatus.UNLIMITED)
+        val until = Instant.parse("2026-09-01T12:00:30Z")
+        every { securityRepository.uiPinLockStatus() } returns PinLockStatus(lockedUntil = until)
+        assertThat(status()).isEqualTo(PinLockStatus(lockedUntil = until))
+        coEvery { protection.currentLevel() } returns DataProtectionLevel.NONE
+        assertThat(status()).isEqualTo(PinLockStatus(lockedUntil = until))
     }
 
     @Test

@@ -46,6 +46,7 @@ private fun PreviewKeyboardDisabled() {
  *
  * @param enabled `false` — ввод запрещён (пауза после ошибок или идёт проверка): клавиши
  *   приглушены и не нажимаются.
+ * @param biometricEnabled Доступность кнопки биометрии независимо от цифровых клавиш.
  */
 @Composable
 fun Keyboard(
@@ -54,7 +55,8 @@ fun Keyboard(
     modifier: Modifier = Modifier,
     showBiometricButton: Boolean = false,
     enabled: Boolean = true,
-    onFingerprintClick: () -> Unit = {}
+    onFingerprintClick: () -> Unit = {},
+    biometricEnabled: Boolean = enabled
 ) {
     Column(
         modifier = modifier,
@@ -79,7 +81,7 @@ fun Keyboard(
                     icon = Icons.Default.Fingerprint,
                     contentDescription = stringResource(R.string.unlock_with_biometrics),
                     onClick = onFingerprintClick,
-                    enabled = enabled
+                    enabled = biometricEnabled
                 )
             } else {
                 Spacer(
