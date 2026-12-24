@@ -5,8 +5,7 @@ import java.time.Instant
 /**
  * Сколько ещё можно ошибиться с PIN.
  *
- * @property attemptsLeft Ошибок до стирания данных; `null` — ограничения нет: ниже уровня PIN
- *   это только замок интерфейса, данные им не защищены.
+ * @property attemptsLeft Ошибок до стирания данных; `null` — стирание не предусмотрено.
  * @property lockedUntil До какого момента ввод запрещён; `null` — вводить можно.
  */
 data class PinLockStatus(
@@ -17,7 +16,7 @@ data class PinLockStatus(
     val isLastAttempt: Boolean get() = attemptsLeft == 1
 
     companion object {
-        /** Замок без счётчика попыток. */
+        /** Замок без активной паузы и без лимита до стирания. */
         val UNLIMITED = PinLockStatus()
     }
 }
@@ -33,6 +32,9 @@ sealed interface PinCheckResult {
 
     /** Ввод запрещён до [PinLockStatus.lockedUntil]; PIN не проверялся. */
     data class LockedOut(val status: PinLockStatus) : PinCheckResult
+
+    /** Не удалось сохранить или сбросить попытки UI-замка. */
+    data object StorageError : PinCheckResult
 
     /** Попытки исчерпаны: данные стёрты, выполнен выход из аккаунта. */
     data object Wiped : PinCheckResult

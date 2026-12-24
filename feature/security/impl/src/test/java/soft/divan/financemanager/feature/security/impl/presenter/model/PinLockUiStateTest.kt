@@ -7,13 +7,20 @@ import soft.divan.financemanager.feature.security.impl.domain.model.PinLockStatu
 class PinLockUiStateTest {
 
     @Test
-    fun `countdown wins over any error`() {
+    fun `countdown wins over wrong pin error`() {
         val state = PinLockUiState(
             status = PinLockStatus(attemptsLeft = 1),
             error = PinLockError.WrongPin(attemptsLeft = 1)
         )
 
         assertThat(state.message(lockoutSecondsLeft = 42)).isEqualTo(PinLockMessage.LockedOut(42))
+    }
+
+    @Test
+    fun `storage error is visible during the pause`() {
+        val state = PinLockUiState(error = PinLockError.StorageError)
+
+        assertThat(state.message(lockoutSecondsLeft = 42)).isEqualTo(PinLockMessage.StorageError)
     }
 
     @Test

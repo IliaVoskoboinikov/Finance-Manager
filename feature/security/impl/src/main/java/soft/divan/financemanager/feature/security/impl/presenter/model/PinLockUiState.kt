@@ -37,6 +37,9 @@ sealed interface PinLockError {
     /** Ввод запрещён — пауза после череды ошибок. */
     data object LockedOut : PinLockError
 
+    /** Не удалось сохранить состояние замка. */
+    data object StorageError : PinLockError
+
     /** Биометрия больше недоступна: в системе изменились отпечатки. Остался вход по PIN. */
     data object BiometricInvalidated : PinLockError
 }
@@ -57,6 +60,9 @@ sealed interface PinLockMessage {
     /** Следующая ошибка сотрёт данные. */
     data object LastAttempt : PinLockMessage
 
+    /** Не удалось сохранить состояние замка. */
+    data object StorageError : PinLockMessage
+
     /** Вход по отпечатку отключён: в системе изменились отпечатки. */
     data object BiometricInvalidated : PinLockMessage
 }
@@ -71,6 +77,7 @@ sealed interface PinLockMessage {
 fun PinLockUiState.message(lockoutSecondsLeft: Long): PinLockMessage {
     val error = error
     return when {
+        error is PinLockError.StorageError -> PinLockMessage.StorageError
         lockoutSecondsLeft > 0 -> PinLockMessage.LockedOut(lockoutSecondsLeft)
         error is PinLockError.BiometricInvalidated -> PinLockMessage.BiometricInvalidated
         error is PinLockError.WrongPin -> PinLockMessage.WrongPin(error.attemptsLeft)

@@ -36,7 +36,8 @@
 *   Keep key bytes in `ByteArray`/`CharArray` (never `String`) and wipe them (`fill(0)`) after use;
     the DEK and the biometric `Cipher` session never reach the presentation layer.
 *   PIN attempts on the lock screen are counted **before** verification (`PinAttemptPolicy`);
-    the 10th failure wipes the data and signs out. Sign-out/wipe must run outside `VaultCore`'s
+    at L0/L1 the UI lock repeats the one-hour pause after the ninth failure, without wiping data.
+    At L2 the 10th failure wipes the data and signs out. Sign-out/wipe must run outside `VaultCore`'s
     lock (sign-out itself calls the wipe).
 *   PIN lockouts are measured on `MonotonicClock` (`elapsedRealtime`), never on the wall clock —
     the user can move the wall clock forward to skip a pause. The wall `Clock` only turns the

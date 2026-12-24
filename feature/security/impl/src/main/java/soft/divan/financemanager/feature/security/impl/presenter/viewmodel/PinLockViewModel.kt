@@ -97,6 +97,10 @@ class PinLockViewModel @Inject constructor(
 
                 is PinCheckResult.LockedOut -> showStatus(result.status, PinLockError.LockedOut)
 
+                PinCheckResult.StorageError -> _uiState.update {
+                    it.copy(error = PinLockError.StorageError)
+                }
+
                 // Экран восстановления покажет хост: состояние данных уже KeyLost
                 PinCheckResult.KeyLost -> Unit
             }
@@ -133,13 +137,23 @@ class PinLockViewModel @Inject constructor(
     fun onBiometricSucceeded() {
         val session = biometricSession
         biometricSession = null
+        if (_uiState.value.inProgress) {
+            if (session != null) viewModelScope.launch { biometrics.cancel(session) }
+            return
+        }
+        _uiState.update { it.copy(inProgress = true) }
         viewModelScope.launch {
             val unlocked = session == null || biometrics.finishUnlock(session)
-            if (unlocked) {
-                _events.send(PinLockEvent.Unlocked)
-            } else {
-                _uiState.update { it.copy(error = PinLockError.BiometricInvalidated) }
+            val error = when {
+                !unlocked -> PinLockError.BiometricInvalidated
+
+                !_uiState.value.dataProtectedByPin && !unlockWithPin.resetUiPinAttempts() ->
+                    PinLockError.StorageError
+
+                else -> null
             }
+            _uiState.update { it.copy(inProgress = false, error = error) }
+            if (error == null) _events.send(PinLockEvent.Unlocked)
         }
     }
 

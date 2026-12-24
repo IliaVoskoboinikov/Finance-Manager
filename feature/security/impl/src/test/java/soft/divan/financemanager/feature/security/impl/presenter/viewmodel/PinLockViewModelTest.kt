@@ -13,6 +13,7 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withTimeoutOrNull
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.After
 import org.junit.Before
@@ -38,7 +39,7 @@ import javax.crypto.Cipher
 @OptIn(ExperimentalCoroutinesApi::class)
 class PinLockViewModelTest {
 
-    private val unlockWithPin = mockk<UnlockWithPinUseCase>()
+    private val unlockWithPin = mockk<UnlockWithPinUseCase>(relaxUnitFun = true)
     private val getPinLockStatus = mockk<GetPinLockStatusUseCase>()
     private val forgetPin = mockk<ForgetPinUseCase>(relaxUnitFun = true)
     private val observeLevel = mockk<ObserveProtectionLevelUseCase>()
@@ -49,6 +50,7 @@ class PinLockViewModelTest {
     fun setUp() {
         Dispatchers.setMain(UnconfinedTestDispatcher())
         coEvery { getPinLockStatus() } returns PinLockStatus(attemptsLeft = 10)
+        coEvery { unlockWithPin.resetUiPinAttempts() } returns true
         every { authStatus() } returns flowOf(AuthStatus.AUTHORIZED)
         every { biometrics.observeEnabled() } returns flowOf(true)
     }
@@ -95,6 +97,7 @@ class PinLockViewModelTest {
 
         vm.onBiometricSucceeded()
         assertThat(vm.events.first()).isEqualTo(PinLockEvent.Unlocked)
+        coVerify(exactly = 1) { unlockWithPin.resetUiPinAttempts() }
     }
 
     @Test
@@ -106,6 +109,41 @@ class PinLockViewModelTest {
 
         assertThat(vm.events.first()).isEqualTo(PinLockEvent.Unlocked)
         assertThat(vm.uiState.value.inProgress).isFalse()
+    }
+
+    @Test
+    fun `pin storage error allows retry without unlocking`() = runTest {
+        coEvery { unlockWithPin(PIN) } returns PinCheckResult.StorageError
+        val vm = viewModel(DataProtectionLevel.DEVICE)
+
+        vm.onPinEntered(PIN)
+
+        assertThat(vm.uiState.value.inProgress).isFalse()
+        assertThat(vm.uiState.value.error).isEqualTo(PinLockError.StorageError)
+        assertThat(withTimeoutOrNull(1) { vm.events.first() }).isNull()
+        coEvery { unlockWithPin(PIN) } returns PinCheckResult.Correct
+        vm.onPinEntered(PIN)
+        assertThat(vm.events.first()).isEqualTo(PinLockEvent.Unlocked)
+    }
+
+    @Test
+    fun `biometric reset blocks pin input and can be retried on failure`() = runTest {
+        val reset = CompletableDeferred<Boolean>()
+        coEvery { unlockWithPin.resetUiPinAttempts() } coAnswers { reset.await() }
+        val vm = viewModel(DataProtectionLevel.DEVICE)
+
+        vm.onBiometricSucceeded()
+        assertThat(vm.uiState.value.inProgress).isTrue()
+        vm.onPinEntered(PIN)
+        coVerify(exactly = 0) { unlockWithPin(PIN) }
+        reset.complete(false)
+        assertThat(vm.uiState.value.inProgress).isFalse()
+        assertThat(vm.uiState.value.error).isEqualTo(PinLockError.StorageError)
+        assertThat(withTimeoutOrNull(1) { vm.events.first() }).isNull()
+
+        coEvery { unlockWithPin.resetUiPinAttempts() } returns true
+        vm.onBiometricSucceeded()
+        assertThat(vm.events.first()).isEqualTo(PinLockEvent.Unlocked)
     }
 
     @Test
@@ -233,6 +271,26 @@ class PinLockViewModelTest {
         vm.onBiometricFailed()
 
         coVerify(exactly = 1) { biometrics.cancel(session) }
+    }
+
+    @Test
+    fun `biometric success during pin check releases its session`() = runTest {
+        val session = mockk<BiometricSession> { every { cipher } returns mockk() }
+        val check = CompletableDeferred<PinCheckResult>()
+        coEvery { biometrics.startUnlock() } returns session
+        coEvery { unlockWithPin(PIN) } coAnswers { check.await() }
+        val vm = viewModel()
+        vm.onBiometricRequested()
+        vm.events.first()
+
+        vm.onPinEntered(PIN)
+        vm.onBiometricSucceeded()
+        coVerify(exactly = 1) { biometrics.cancel(session) }
+        coVerify(exactly = 0) { biometrics.finishUnlock(any()) }
+
+        check.complete(PinCheckResult.Wrong(PinLockStatus(attemptsLeft = 9)))
+        vm.onBiometricRequested()
+        assertThat(vm.events.first()).isInstanceOf(PinLockEvent.ShowBiometricPrompt::class.java)
     }
 
     @Test

@@ -175,6 +175,8 @@ fun PinLockContent(
         errorMessage = pinLockMessage(uiState, lockoutSecondsLeft),
         showBiometricButton = showBiometricButton,
         enabled = !uiState.inProgress && lockoutSecondsLeft <= 0,
+        biometricEnabled = !uiState.inProgress &&
+            (!uiState.dataProtectedByPin || lockoutSecondsLeft <= 0),
         onPinEnter = actions.onPinEntered,
         onFingerprintClick = actions.onBiometricClick,
         footer = {
@@ -198,6 +200,8 @@ private fun pinLockMessage(uiState: PinLockUiState, lockoutSecondsLeft: Long): S
         PinLockMessage.LastAttempt -> stringResource(R.string.pin_last_attempt_warning)
 
         PinLockMessage.BiometricInvalidated -> stringResource(R.string.biometric_invalidated)
+
+        PinLockMessage.StorageError -> stringResource(R.string.pin_storage_error)
 
         is PinLockMessage.WrongPin -> when (val left = message.attemptsLeft) {
             null -> stringResource(R.string.wrong_pin)
