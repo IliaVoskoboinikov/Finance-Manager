@@ -15,6 +15,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.Test
+import soft.divan.financemanager.core.domain.error.DomainError
 import soft.divan.financemanager.core.domain.model.Account
 import soft.divan.financemanager.core.domain.model.AccountStatus
 import soft.divan.financemanager.core.domain.model.CurrencySymbol
@@ -282,6 +283,7 @@ class TransactionViewModelDraftTest : TransactionViewModelTestFixture() {
     @Test
     fun `account selection keeps its currency even if sync moves the transaction`() = runTest {
         val selected = account.copy(id = "a2")
+        coEvery { getAccountByIdUseCase(selected.id) } returns DomainResult.Success(selected)
         every { getAccountsUseCase() } returns flowOf(DomainResult.Success(listOf(account, selected)))
         coEvery { getTransactionUseCase("t1") } returns DomainResult.Success(domainTransaction)
         coEvery { updateUseCase(any()) } returns DomainResult.Success(Unit)
@@ -298,6 +300,117 @@ class TransactionViewModelDraftTest : TransactionViewModelTestFixture() {
                 match { it.accountLocalId == selected.id && it.currencyId == selected.currencyId }
             )
         }
+    }
+
+    @Test
+    fun `restored chosen account uses its current currency even when sync already moved the record`() =
+        runTest {
+            val selected = account.copy(id = "a2", currencyId = CurrencySymbol.USD.id)
+            every { getAccountsUseCase() } returns
+                flowOf(DomainResult.Success(listOf(account, selected)))
+            coEvery { getTransactionUseCase("t1") } returns DomainResult.Success(domainTransaction)
+            coEvery { updateUseCase(any()) } returns DomainResult.Success(Unit)
+            val handle = SavedStateHandle()
+            val original = editModeViewModel(handle = handle)
+            original.updateAccount(success(original).accounts.last())
+            original.onAmountInputChanged("25.")
+            val updatedAccount = selected.copy(currencyId = CurrencySymbol.EUR.id)
+            every { getAccountsUseCase() } returns
+                flowOf(DomainResult.Success(listOf(account, updatedAccount)))
+            coEvery { getAccountByIdUseCase(selected.id) } returns DomainResult.Success(updatedAccount)
+            coEvery { getTransactionUseCase("t1") } returns DomainResult.Success(
+                domainTransaction.copy(
+                    accountLocalId = selected.id,
+                    currencyId = updatedAccount.currencyId
+                )
+            )
+
+            val restored = editModeViewModel(handle = restoredHandle(handle))
+
+            assertThat(success(restored).transaction.currencyId).isEqualTo(updatedAccount.currencyId)
+            assertThat(success(restored).transaction.amount).isEqualTo("25.")
+            restored.save()
+            coVerify(exactly = 1) {
+                updateUseCase(
+                    match {
+                        it.accountLocalId == selected.id && it.currencyId == updatedAccount.currencyId
+                    }
+                )
+            }
+        }
+
+    @Test
+    fun `currency changed after account selection requires a new confirmation`() = runTest {
+        val selected = account.copy(id = "a2", currencyId = CurrencySymbol.USD.id)
+        every { getAccountsUseCase() } returns flowOf(DomainResult.Success(listOf(account, selected)))
+        coEvery { getTransactionUseCase("t1") } returns DomainResult.Success(domainTransaction)
+        coEvery { updateUseCase(any()) } returns DomainResult.Success(Unit)
+        val vm = editModeViewModel()
+        vm.updateAccount(success(vm).accounts.last())
+        vm.onAmountInputChanged("25.")
+        val updatedAccount = selected.copy(currencyId = CurrencySymbol.EUR.id)
+        every { getAccountsUseCase() } returns
+            flowOf(DomainResult.Success(listOf(account, updatedAccount)))
+        coEvery { getAccountByIdUseCase(selected.id) } returns DomainResult.Success(updatedAccount)
+
+        vm.save()
+
+        coVerify(exactly = 0) { updateUseCase(any()) }
+        assertThat(success(vm).transaction.currencyId).isEqualTo(updatedAccount.currencyId)
+        assertThat(success(vm).transaction.amount).isEqualTo("25.")
+        vm.save()
+        coVerify(exactly = 1) {
+            updateUseCase(
+                match { it.accountLocalId == selected.id && it.currencyId == CurrencySymbol.EUR.id }
+            )
+        }
+    }
+
+    @Test
+    fun `restored comment edit retains historical currency without account selection`() = runTest {
+        coEvery { getTransactionUseCase("t1") } returns DomainResult.Success(domainTransaction)
+        coEvery { updateUseCase(any()) } returns DomainResult.Success(Unit)
+        val handle = SavedStateHandle()
+        editModeViewModel(handle = handle).updateComment("Книги")
+        every { getAccountsUseCase() } returns
+            flowOf(DomainResult.Success(listOf(account.copy(currencyId = CurrencySymbol.EUR.id))))
+
+        val restored = editModeViewModel(handle = restoredHandle(handle))
+
+        assertThat(success(restored).transaction.currencyId).isEqualTo(domainTransaction.currencyId)
+        restored.save()
+        coVerify(exactly = 1) {
+            updateUseCase(
+                match { it.currencyId == domainTransaction.currencyId && it.comment == "Книги" }
+            )
+        }
+    }
+
+    @Test
+    fun `reload after reference conflict retries previously failed draft write`() = runTest {
+        coEvery { getTransactionUseCase("t1") } returns DomainResult.Success(domainTransaction)
+        coEvery { updateUseCase(any()) } returns DomainResult.Success(Unit)
+        val handle = SavedStateHandle()
+        val vm = editModeViewModel(handle = handle)
+        vm.updateComment("Старый ввод")
+        coEvery { drafts.write(any(), any()) } returns DomainResult.Failure(DomainError.Unknown(null))
+        vm.updateComment("Последний ввод")
+        coEvery { drafts.write(any(), any()) } answers {
+            storedDrafts[firstArg()] = secondArg()
+            DomainResult.Success(Unit)
+        }
+        val replacement = account.copy(id = "a2")
+        every { getAccountsUseCase() } returns
+            flowOf(DomainResult.Success(listOf(account, replacement)))
+        coEvery { getTransactionUseCase("t1") } returns
+            DomainResult.Success(domainTransaction.copy(accountLocalId = replacement.id))
+
+        vm.save()
+
+        coVerify(exactly = 0) { updateUseCase(any()) }
+        val restored = editModeViewModel(handle = restoredHandle(handle))
+        assertThat(success(restored).transaction.comment).isEqualTo("Последний ввод")
+        assertThat(success(restored).transaction.accountId).isEqualTo(replacement.id)
     }
 
     @Test

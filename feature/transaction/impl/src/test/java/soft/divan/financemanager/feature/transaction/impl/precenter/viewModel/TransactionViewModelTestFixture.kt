@@ -51,7 +51,7 @@ abstract class TransactionViewModelTestFixture {
     protected val updateUseCase = mockk<UpdateTransactionAndUpdateAccountUseCase>()
     protected val deleteUseCase = mockk<DeleteTransactionAndUpdateAccountUseCase>()
     protected val hapticsManager = mockk<HapticsManager>(relaxUnitFun = true)
-    private val drafts = mockk<FormDraftRepository>(relaxUnitFun = true)
+    protected val drafts = mockk<FormDraftRepository>(relaxUnitFun = true)
     protected val storedDrafts = mutableMapOf<String, FormDraft>()
     protected val soundPlayer = mockk<SoundPlayer>(relaxUnitFun = true)
     protected val now = Instant.parse("2024-06-01T08:15:30.250Z")

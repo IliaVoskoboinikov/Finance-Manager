@@ -12,7 +12,7 @@
     <string name="time">Time</string>
     <string name="comment">Comment</string>
     <string name="error_save">Save error</string>
-    <string name="error_transaction_changed">Transaction updated. Check the account and category before saving again.</string>
+    <string name="error_transaction_changed">Transaction updated. Check its account, currency and category before saving again.</string>
     <string name="fail_delete_transaction">Failed to delete transaction</string>
     <string name="error_load_transaction">Failed to load transaction</string>
     <string name="archived_account_suffix"> (archived)</string>

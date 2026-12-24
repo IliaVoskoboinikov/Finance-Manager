@@ -257,12 +257,13 @@ class TransactionViewModel @AssistedInject constructor(
                 restoredEdits = draft
                 dateEdit = draft?.date
                 timeEdit = draft?.time
-                transactionUi = if (draft == null) stored else restoreDraft(stored, draft)
                 if (draft?.accountId == null || draft.accountId == stored.accountId) {
-                    resolveArchivedAccountIfNeeded()
+                    resolveArchivedAccountIfNeeded(stored.accountId)
                 }
+                transactionUi = if (draft == null) stored else restoreDraft(stored, draft)
                 pendingReloadDraft = null
                 publishSuccess()
+                if (draft != null) persistDraft()
             },
             onFailure = { showLoadError() }
         )
@@ -270,10 +271,10 @@ class TransactionViewModel @AssistedInject constructor(
 
     private fun restoreDraft(stored: TransactionUi, draft: FormDraft.Transaction): TransactionUi {
         val accountId = draft.accountId ?: stored.accountId
-        val currencyId = if (accountId == stored.accountId) {
-            draft.currencyId ?: stored.currencyId
-        } else {
+        val currencyId = if (draft.hasAccountSelection) {
             accounts.firstOrNull { it.id == accountId }?.currencyId.orEmpty()
+        } else {
+            stored.currencyId
         }
         return stored.copy(
             accountId = accountId,
@@ -290,10 +291,10 @@ class TransactionViewModel @AssistedInject constructor(
             accounts = accounts + archived
         }
         val account = accounts.firstOrNull { it.id == current.accountId }
-        val currencyId = if (current.accountId == storedFields?.accountId) {
-            current.currencyId
-        } else {
+        val currencyId = if (current.toEditedDraft().hasAccountSelection) {
             account?.currencyId ?: current.currencyId
+        } else {
+            current.currencyId
         }
         transactionUi = current.copy(
             category = findCategory(current.category.id),
@@ -315,8 +316,7 @@ class TransactionViewModel @AssistedInject constructor(
      * [GetAccountsUseCase]), подтягивает его по id и добавляет как архивный — чтобы экран показал
      * его имя. В пикере такой счёт по-прежнему недоступен для выбора.
      */
-    private suspend fun resolveArchivedAccountIfNeeded() {
-        val accountId = transactionUi?.accountId ?: return
+    private suspend fun resolveArchivedAccountIfNeeded(accountId: String) {
         if (accounts.any { it.id == accountId }) return
 
         getAccountByIdUseCase(accountId).onSuccess { account ->
@@ -387,12 +387,10 @@ class TransactionViewModel @AssistedInject constructor(
     ): DomainResult<Unit> = getTransactionUseCase(current.id).fold(
         onSuccess = { stored ->
             val updated = edits.applyTo(stored, updatedAt)
-            if (matchesFormReferences(updated, current)) {
-                updateTransactionAndUpdateAccountUseCase(updated)
-            } else {
-                // Синхронизация изменила реквизиты: пользователь должен увидеть их до записи.
-                pendingReloadDraft = edits
-                DomainResult.Failure(DomainError.OperationNotAllowed)
+            when {
+                !matchesFormReferences(updated, current) -> rejectReferenceConflict(edits)
+                edits.hasAccountSelection -> saveWithCurrentCurrency(updated, edits)
+                else -> updateTransactionAndUpdateAccountUseCase(updated)
             }
         },
         onFailure = { DomainResult.Failure(it) }
@@ -403,6 +401,32 @@ class TransactionViewModel @AssistedInject constructor(
             updated.categoryId == current.category.id && updated.currencyId == current.currencyId
         return sameSelection && accounts.any { it.id == updated.accountLocalId } &&
             categories.any { it.id == updated.categoryId }
+    }
+
+    private suspend fun saveWithCurrentCurrency(
+        updated: Transaction,
+        edits: FormDraft.Transaction
+    ): DomainResult<Unit> = getAccountByIdUseCase(updated.accountLocalId).fold(
+        onSuccess = { account ->
+            if (account.currencyId == updated.currencyId) {
+                updateTransactionAndUpdateAccountUseCase(updated)
+            } else {
+                rejectReferenceConflict(edits)
+            }
+        },
+        onFailure = { error ->
+            if (error == DomainError.NoData) {
+                rejectReferenceConflict(edits)
+            } else {
+                DomainResult.Failure(error)
+            }
+        }
+    )
+
+    private fun rejectReferenceConflict(edits: FormDraft.Transaction): DomainResult<Unit> {
+        // Синхронизация изменила реквизиты: пользователь должен увидеть их до записи.
+        pendingReloadDraft = edits
+        return DomainResult.Failure(DomainError.OperationNotAllowed)
     }
 
     private fun reloadAfterReferenceConflict() {
@@ -585,6 +609,9 @@ private fun TransactionUi.toDraft(
     comment = comment.takeUnless { it == stored?.comment && restored?.comment == null },
     transactionDate = transactionDate.takeIf { stored == null }
 )
+
+private val FormDraft.Transaction.hasAccountSelection: Boolean
+    get() = accountId != null || currencyId != null
 
 private fun FormDraft.Transaction.applyDateTime(stored: Instant): Instant =
     applyDateTime(stored, date, time)
