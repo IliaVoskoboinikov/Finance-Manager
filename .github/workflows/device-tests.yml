@@ -34,8 +34,9 @@ jobs:
         run: |
           set -euo pipefail
           sudo chown "$(id -un)" /dev/kvm
-          sdkmanager --install "emulator" "$IMAGE"
-          echo no | avdmanager create avd --name storage --package "$IMAGE" --force
+          tools="$ANDROID_HOME/cmdline-tools/latest/bin"
+          "$tools/sdkmanager" --install "emulator" "$IMAGE"
+          echo no | "$tools/avdmanager" create avd --name storage --package "$IMAGE" --force
       - name: Run SQLCipher, Keystore and vault tests
         shell: bash
         run: |
