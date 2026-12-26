@@ -265,7 +265,7 @@ flowchart LR
 
 ## Security (`security.yml`)
 
-Две джобы, триггеры — `pull_request` + `push` в `master` / `releases/**`:
+Две джобы, триггеры — вызов из cd_release.yml, `pull_request` + `push` в `master` / `releases/**`:
 
 * **`secret-scan`** — [gitleaks](https://github.com/gitleaks/gitleaks-action) по всей истории
   (`fetch-depth: 0`, иначе секрет, удалённый последним коммитом, не найдётся). Прямо
@@ -334,6 +334,9 @@ flowchart LR
     v["validate-version<br/>парсит имя ветки"] --> apk["build-apk<br/>assembleRelease"]
     v --> aab["build-aab<br/>bundleRelease"]
     v --> gate["quality-gate<br/>ci.yml, release-gate: true"]
+    v --> device["device-tests"]
+    v --> scan["secret-scan"]
+    device & scan --> tg & play & gh
     apk --> tg["report-telegram<br/>APK в чат (тред «release»)"]
     aab --> play["publish-play<br/>Google Play, track=internal, status=draft"]
     apk --> gh["github-release<br/>черновик релиза: тег v.X.Y.Z,<br/>APK + AAB, авто-changelog"]
@@ -342,6 +345,10 @@ flowchart LR
     gate --> play
     gate --> gh
 ```
+
+[Инструментальные тесты](../.github/workflows/device-tests.yml) проверяют SQLCipher, Keystore и хранилище на эмуляторах API 30 и 36. Запуск по понедельникам в 03:17 UTC, вручную, при изменении workflow или androidTest в PR и перед публикацией. Отчёты хранятся 7 дней. На локальном эмуляторе запусти `./gradlew :core:database:connectedDebugAndroidTest :core:security:connectedDebugAndroidTest :core:data:connectedDebugAndroidTest`. Ручная матрица устройств остаётся обязательной.
+
+Для отправки в Telegram, Play и создания черновика GitHub нужны успешные `device-tests`, [secret-scan](../.github/workflows/security.yml) и `quality-gate`. Первые два запускаются без передачи секретов приложения.
 
 **Публикация только после зелёного гейта.** Джоба `quality-gate` вызывает `ci.yml` как reusable
 workflow с `release-gate: true` — те же проверки, что в CI, полным прогоном. Сборки APK и AAB

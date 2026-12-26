@@ -1,0 +1,58 @@
+name: Android device tests
+
+on:
+  workflow_call:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 3 * * 1'
+  pull_request:
+    paths:
+      - '.github/workflows/device-tests.yml'
+      - '**/src/androidTest/**'
+
+permissions:
+  contents: read
+
+jobs:
+  storage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [30, 36]
+    name: Storage on API ${{ matrix.api }}
+    env:
+      IMAGE: system-images;android-${{ matrix.api }};google_apis;x86_64
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/init-gradle
+      - name: Prepare Android emulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo chown "$(id -un)" /dev/kvm
+          sdkmanager --install "emulator" "$IMAGE"
+          echo no | avdmanager create avd --name storage --package "$IMAGE" --force
+      - name: Run SQLCipher, Keystore and vault tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$ANDROID_HOME/emulator/emulator" -avd storage -no-window -no-snapshot -no-audio -no-boot-anim -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          trap 'adb emu kill || true' EXIT
+          # shellcheck disable=SC2016
+          timeout 300 bash -c 'adb wait-for-device; until [[ "$(adb shell getprop sys.boot_completed | tr -d "\\r")" == 1 ]]; do sleep 3; done'
+          adb shell input keyevent 82
+          ./gradlew :core:database:connectedDebugAndroidTest :core:security:connectedDebugAndroidTest :core:data:connectedDebugAndroidTest --continue --stacktrace --no-daemon
+      - name: Save test reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: storage-api-${{ matrix.api }}
+          path: |
+            core/*/build/reports/androidTests/connected/
+            core/*/build/outputs/androidTest-results/connected/**/*.xml
+          if-no-files-found: error
+          retention-days: 7
