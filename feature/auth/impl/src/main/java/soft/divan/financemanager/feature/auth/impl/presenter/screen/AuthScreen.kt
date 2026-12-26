@@ -81,6 +81,7 @@ import soft.divan.financemanager.uikit.theme.YandexRed
 @Composable
 fun AuthScreen(
     onAuthSuccess: () -> Unit,
+    modifier: Modifier = Modifier,
     viewModel: AuthViewModel = hiltViewModel(),
     snackbarHostState: SnackbarHostState = remember { SnackbarHostState() }
 ) {
@@ -107,7 +108,14 @@ fun AuthScreen(
     }
 
     if (context.isOfflineDemo) {
-        DemoContent(onClick = { viewModel.onAction(AuthAction.OnGuestClick) })
+        val state = uiState
+        DemoContent(
+            onClick = { viewModel.onAction(AuthAction.OnGuestClick) },
+            modifier = modifier,
+            loading = state is AuthUiState.Loading,
+            loginFailed = state is AuthUiState.Error ||
+                (state as? AuthUiState.Success)?.errorMessage != null
+        )
         return
     }
 
@@ -120,6 +128,7 @@ fun AuthScreen(
     }
 
     AuthContent(
+        modifier = modifier,
         uiState = uiState,
         actions = AuthActions(
             onUpdateName = { viewModel.onAction(AuthAction.UpdateName(it)) },

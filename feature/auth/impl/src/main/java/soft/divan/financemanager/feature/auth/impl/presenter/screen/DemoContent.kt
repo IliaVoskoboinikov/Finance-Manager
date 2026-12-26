@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -39,9 +40,16 @@ internal fun DemoContent(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     reset: Boolean = false,
-    resetState: DemoResetState = DemoResetState.Ready
+    resetState: DemoResetState = DemoResetState.Ready,
+    loading: Boolean = false,
+    loginFailed: Boolean = false
 ) {
-    Surface(modifier = modifier.fillMaxSize()) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        modifier = modifier.fillMaxSize(),
+        color = colors.background,
+        contentColor = colors.onBackground
+    ) {
         Column(
             modifier = Modifier
                 .safeDrawingPadding()
@@ -51,10 +59,20 @@ internal fun DemoContent(
         ) {
             Text(stringResource(R.string.demo_title), style = MaterialTheme.typography.headlineMedium)
             Text(stringResource(if (reset) R.string.demo_reset_hint else R.string.demo_hint))
+            if (loginFailed) {
+                Text(stringResource(R.string.auth_error_failed), color = MaterialTheme.colorScheme.error)
+            }
             if (resetState == DemoResetState.Failed) {
                 Text(stringResource(R.string.demo_reset_error), color = MaterialTheme.colorScheme.error)
             }
-            Button(onClick = onClick, enabled = resetState != DemoResetState.Requested) {
+            Button(
+                onClick = onClick,
+                enabled = !loading && resetState != DemoResetState.Requested,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = colors.inverseSurface,
+                    contentColor = colors.inverseOnSurface
+                )
+            ) {
                 Text(stringResource(if (reset) R.string.demo_reset else R.string.demo_start))
             }
         }
