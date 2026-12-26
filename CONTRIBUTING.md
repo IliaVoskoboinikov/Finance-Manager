@@ -59,7 +59,7 @@ More commands (tests, coverage, reports, ADB recipes): [docs/commands.md](docs/c
 2. Branch name: `feature/FM-<issue number>-<snake_case_name>`, e.g. `feature/FM-42-fix_navigation`.
 3. Commit messages and the PR title follow [Conventional Commits](https://www.conventionalcommits.org/):
    `type(scope): description (FM-42)`, at most 72 characters.
-4. Use `Closes #42` for a complete fix or `Part of #42` for partial work. Check the body after the board automation runs and remove any unintended closing keyword.
+4. Use `Closes #42` for a complete fix or `Part of #42` for partial work. For a fork, check the description manually after opening the PR. The board workflow skips fork PRs. For branches in the main repository, check again after automation runs and remove any unintended closing keyword.
 5. Run the checks CI will run on your change:
 
    ```bash
