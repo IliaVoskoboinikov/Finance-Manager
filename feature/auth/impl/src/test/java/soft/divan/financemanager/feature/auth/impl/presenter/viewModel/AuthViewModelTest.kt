@@ -443,9 +443,9 @@ class AuthViewModelTest {
     }
 
     @Test
-    fun `guest click failure is silent`() = runTest {
+    fun `guest click failure allows retry and clears error after success`() = runTest {
         coEvery { authRepository.loginAsGuest() } returns
-            DomainResult.Failure(DomainError.NetworkUnavailable)
+            DomainResult.Failure(DomainError.NetworkUnavailable) andThen DomainResult.Success(Unit)
         val vm = viewModel()
         val events = mutableListOf<AuthEvent>()
         val job = launch(UnconfinedTestDispatcher()) { vm.eventFlow.collect { events += it } }
@@ -453,6 +453,10 @@ class AuthViewModelTest {
         vm.onAction(AuthAction.OnGuestClick)
 
         assertThat(events).isEmpty()
+        assertThat(success(vm).errorMessage).isEqualTo(R.string.auth_error_failed)
+        vm.onAction(AuthAction.OnGuestClick)
+        assertThat(success(vm).errorMessage).isNull()
+        assertThat(events).containsExactly(AuthEvent.NavigateToMain)
 
         job.cancel()
     }

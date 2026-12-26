@@ -65,3 +65,10 @@ graph TB
 
     classDef android-library fill:#9BF6FF,stroke:#000,stroke-width:2px,color:#000;
 ```
+
+## Пример данных
+
+Только пакет `soft.divan.financemanager.demo` регистрирует дополнительный Room callback
+`DemoSeed`. При создании файла он добавляет три счёта, три валюты и 270 операций за 178 дней.
+Используются 24 штатные категории. Балансы вычисляются по операциям. Очередь Outbox остаётся пустой.
+Проверка изоляции — `./gradlew :core:database:testDebugUnitTest --tests "*DemoSeedTest"`.

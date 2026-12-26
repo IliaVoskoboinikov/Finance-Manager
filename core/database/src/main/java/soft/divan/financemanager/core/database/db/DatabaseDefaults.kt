@@ -2,6 +2,8 @@ package soft.divan.financemanager.core.database.db
 
 import soft.divan.financemanager.core.database.holder.DatabaseFiles
 import androidx.room.Room
+import java.time.Clock
+import soft.divan.financemanager.core.database.seed.DemoSeed
 import android.content.Context
 import androidx.room.RoomDatabase
 import soft.divan.financemanager.core.database.seed.SeedDatabaseCallback
@@ -31,3 +33,11 @@ fun DatabaseBuilder.withAppDefaults(): DatabaseBuilder = apply {
 fun appDatabaseBuilder(context: Context): DatabaseBuilder =
     Room.databaseBuilder(context, FinanceManagerDatabase::class.java, DatabaseFiles.NAME)
         .withAppDefaults()
+        .withDemoIfEligible(context.packageName, Clock.systemUTC())
+
+internal fun DatabaseBuilder.withDemoIfEligible(
+    packageName: String,
+    clock: Clock
+): DatabaseBuilder = apply {
+    if (packageName == "soft.divan.financemanager.demo") addCallback(DemoSeed(clock))
+}

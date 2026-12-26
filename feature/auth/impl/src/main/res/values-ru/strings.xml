@@ -30,4 +30,10 @@
     <string name="auth_error_invalid_credentials">Неверное имя или пароль.</string>
     <string name="auth_error_network">Нет подключения к интернету. Проверьте сеть и повторите.</string>
     <string name="auth_error_yandex">Не удалось войти через Яндекс. Попробуйте ещё раз.</string>
+    <string name="demo_title">Демо без сети</string>
+    <string name="demo_hint">Посмотри три счёта и операции за полгода. Вводи только вымышленные данные.</string>
+    <string name="demo_start">Открыть демо</string>
+    <string name="demo_reset_hint">Сброс удалит все изменения и настройки демоверсии и закроет её. Открой демо заново, чтобы вернуть примеры.</string>
+    <string name="demo_reset">Сбросить демо</string>
+    <string name="demo_reset_error">Не удалось сбросить демо. Попробуй ещё раз.</string>
 </resources>

@@ -9,6 +9,9 @@ on:
     paths:
       - '.github/workflows/device-tests.yml'
       - '**/src/androidTest/**'
+      - 'app/src/demo*/**'
+      - 'app/build.gradle.kts'
+      - '**/Demo*.kt'
 
 permissions:
   contents: read
@@ -52,6 +55,7 @@ jobs:
           # shellcheck disable=SC2016
           timeout 300 bash -ec 'adb wait-for-device; until [[ "$(adb shell getprop sys.boot_completed | tr -d "\\r")" == 1 ]]; do sleep 3; done' || { tail -80 "$RUNNER_TEMP/emulator.log"; exit 1; }
           adb shell input keyevent 82
+          ./gradlew -PofflineDemo=true :app:connectedDebugAndroidTest --stacktrace --no-daemon
           # Компиляция соседних модулей не должна конкурировать с замерами на эмуляторе.
           ./gradlew :core:database:assembleDebugAndroidTest :core:security:assembleDebugAndroidTest :core:data:assembleDebugAndroidTest
           ./gradlew --no-parallel --max-workers=1 :core:database:connectedDebugAndroidTest :core:security:connectedDebugAndroidTest :core:data:connectedDebugAndroidTest --continue --stacktrace --no-daemon
@@ -61,6 +65,8 @@ jobs:
         with:
           name: storage-api-${{ matrix.api }}
           path: |
+            app/build/reports/androidTests/connected/
+            app/build/outputs/androidTest-results/connected/**/*.xml
             core/*/build/reports/androidTests/connected/
             core/*/build/outputs/androidTest-results/connected/**/*.xml
           if-no-files-found: error

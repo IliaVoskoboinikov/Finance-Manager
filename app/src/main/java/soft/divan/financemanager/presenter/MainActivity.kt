@@ -184,10 +184,10 @@ class MainActivity : AppCompatActivity() {
         applySecureScreen()
 
         observePinSetState()
-        requestNotificationPermissionIfNeeded()
-        // Здесь, а не в App.onCreate(): к моменту старта Activity FirebaseApp гарантированно
-        // поднят своим ContentProvider'ом, и подписка не зависит от фоновых стартов процесса.
-        pushSubscriptionManager.subscribeToBroadcasts()
+        if (packageName != "soft.divan.financemanager.demo") {
+            requestNotificationPermissionIfNeeded()
+            pushSubscriptionManager.subscribeToBroadcasts()
+        }
         ProcessLifecycleOwner.get().lifecycle.addObserver(autoLockObserver)
         ProcessLifecycleOwner.get().lifecycle.addObserver(inactivityObserver)
 

@@ -46,6 +46,8 @@ class AuthViewModel @Inject constructor(
     private val _eventFlow = MutableSharedFlow<AuthEvent>()
     val eventFlow = _eventFlow.asSharedFlow()
 
+    internal val demoReset = DemoReset()
+
     val authStatus = getAuthStatusUseCase()
 
     /** Идущий вход гостем. */
@@ -230,11 +232,17 @@ class AuthViewModel @Inject constructor(
         // Повторный тап, пока вход идёт, игнорируется. После успеха повтор разрешён намеренно:
         // вход гостем и переход на главный идемпотентны, а событие перехода может потеряться
         // (SharedFlow без подписчика при пересоздании экрана) — тогда повторный тап спасает.
-        if (idleContent == null) return
+        val previous = idleContent ?: return
+        _uiState.value = AuthUiState.Loading
         guestJob = viewModelScope.launch {
             authRepository.loginAsGuest().fold(
-                onSuccess = { _eventFlow.emit(AuthEvent.NavigateToMain) },
-                onFailure = { /* ignore */ }
+                onSuccess = {
+                    _uiState.value = previous.copy(errorMessage = null)
+                    _eventFlow.emit(AuthEvent.NavigateToMain)
+                },
+                onFailure = {
+                    _uiState.value = previous.copy(errorMessage = R.string.auth_error_failed)
+                }
             )
         }
     }
