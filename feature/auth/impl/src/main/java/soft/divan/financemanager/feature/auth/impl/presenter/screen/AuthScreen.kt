@@ -88,14 +88,6 @@ fun AuthScreen(
     val context = LocalContext.current
     val currentOnAuthSuccess by rememberUpdatedState(onAuthSuccess)
 
-    // Экран Яндекса появляется не мгновенно: второй тап до его появления открыл бы его ещё раз.
-    // Флаг переживает смерть процесса, результат Яндекса после неё всё равно придёт и сбросит его.
-    var isYandexLaunched by rememberSaveable { mutableStateOf(false) }
-    val yandexLauncher = rememberLauncherForActivityResult(viewModel.yandexAuthContract) { result ->
-        isYandexLaunched = false
-        viewModel.onYandexResult(result)
-    }
-
     LaunchedEffect(Unit) {
         viewModel.eventFlow.collect { event ->
             when (event) {
@@ -112,6 +104,19 @@ fun AuthScreen(
                 }
             }
         }
+    }
+
+    if (context.isOfflineDemo) {
+        DemoContent(onClick = { viewModel.onAction(AuthAction.OnGuestClick) })
+        return
+    }
+
+    // Экран Яндекса появляется не мгновенно: второй тап до его появления открыл бы его ещё раз.
+    // Флаг переживает смерть процесса, результат Яндекса после неё всё равно придёт и сбросит его.
+    var isYandexLaunched by rememberSaveable { mutableStateOf(false) }
+    val yandexLauncher = rememberLauncherForActivityResult(viewModel.yandexAuthContract) { result ->
+        isYandexLaunched = false
+        viewModel.onYandexResult(result)
     }
 
     AuthContent(

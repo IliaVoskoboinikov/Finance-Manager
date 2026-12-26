@@ -30,4 +30,10 @@
     <string name="auth_error_invalid_credentials">Invalid name or password.</string>
     <string name="auth_error_network">No internet connection. Check your network and try again.</string>
     <string name="auth_error_yandex">Yandex sign-in failed. Please try again.</string>
+    <string name="demo_title">Offline demo</string>
+    <string name="demo_hint">Explore three accounts and six months of sample transactions. Use fictional data only.</string>
+    <string name="demo_start">Open demo</string>
+    <string name="demo_reset_hint">Resetting removes all changes and settings in this demo and closes it. Reopen the demo to restore the samples.</string>
+    <string name="demo_reset">Reset demo</string>
+    <string name="demo_reset_error">Could not reset the demo. Try again.</string>
 </resources>

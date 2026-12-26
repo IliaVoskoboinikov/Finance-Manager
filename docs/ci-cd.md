@@ -553,3 +553,9 @@ CI намеренно тонкий, поэтому «где что настро�
 | [`build.gradle.kts`](../build.gradle.kts) | Kover (фильтры + порог), Detekt, KtLint. |
 | [`build-logic/convention/`](../build-logic/convention/) | Версия, подпись, R8, Ruler, build-time tracker, проверка архитектуры. |
 | [`config/detekt/detekt.yml`](../config/detekt/detekt.yml) | Правила Detekt. |
+
+## Проверка демоверсии
+
+После тестов хранилища workflow эмулятора запускает Compose-тест отдельного демопакета.
+Он проверяет applicationId, отсутствие права INTERNET и переход из гостевого режима к счетам.
+Локальная команда и ограничения приведены в [описании демо](../app/README.MD#offline-demo).

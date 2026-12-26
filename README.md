@@ -148,6 +148,8 @@ date by Renovate.
 
 ## Getting started
 
+Try the [isolated offline demo](app/README.MD#offline-demo) with synthetic data from a clean clone. Run `./gradlew -PofflineDemo=true :app:installDebug` on an Android 8+ device. Open **Finance Manager Demo** and select **Open demo**. To start over, use **Settings → Profile → Reset demo** and reopen the app.
+
 Requirements: **JDK 21** and a recent stable Android Studio (or the Android SDK with `ANDROID_HOME`).
 
 ```bash

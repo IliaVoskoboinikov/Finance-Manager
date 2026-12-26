@@ -28,6 +28,14 @@ fun Project.getSecret(name: String): String {
 // yx<client_id>), но в исходниках его не держим, чтобы не смешивать с конфигом сборки.
 val yandexClientId: String = getSecret("YANDEX_CLIENT_ID")
 
+val offlineDemo = providers.gradleProperty("offlineDemo").orNull == "true"
+
+androidComponents {
+    beforeVariants(selector().withBuildType("release")) { variant ->
+        if (offlineDemo) variant.enable = false
+    }
+}
+
 android {
     namespace = Const.NAMESPACE
     defaultConfig {
@@ -37,6 +45,18 @@ android {
         // Финальный merge SDK-манифеста происходит в :app, поэтому значения задаются здесь.
         manifestPlaceholders["YANDEX_CLIENT_ID"] = yandexClientId
         manifestPlaceholders["YANDEX_OAUTH_HOST"] = "oauth.yandex.ru"
+    }
+    if (offlineDemo) {
+        defaultConfig.testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        sourceSets.getByName("androidTest").java.srcDir("src/demoTest/java")
+        buildTypes.getByName("debug") {
+            applicationIdSuffix = ".demo"
+            manifestPlaceholders["YANDEX_CLIENT_ID"] = ""
+        }
+        sourceSets.getByName("debug") {
+            manifest.srcFile("src/demo/AndroidManifest.xml")
+            res.srcDir("src/demo/res")
+        }
     }
     testOptions {
         unitTests {
@@ -114,6 +134,12 @@ dependencies {
 
     testImplementation(libs.bundles.unit.test)
     // Compose-тесты хоста под Robolectric (LocalDataHostTest)
+    if (offlineDemo) {
+        androidTestImplementation(platform(libs.androidx.compose.bom))
+        androidTestImplementation(libs.androidx.ui.test.junit4)
+        androidTestImplementation(libs.androidx.test.runner)
+        androidTestImplementation(libs.androidx.junit)
+    }
     testImplementation(platform(libs.androidx.compose.bom))
     testImplementation(libs.androidx.ui.test.junit4)
     testImplementation(libs.robolectric)

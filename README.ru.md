@@ -150,6 +150,8 @@ flowchart TB
 
 ## Как запустить
 
+Для [демо без сети](app/README.MD#offline-demo) подключи устройство Android 8+ и выполни в чистом клоне `./gradlew -PofflineDemo=true :app:installDebug`. В **Finance Manager Demo** нажми **Открыть демо**. Для сброса выбери **Настройки → Профиль → Сбросить демо** и открой приложение заново.
+
 Нужны **JDK 21** и свежая стабильная Android Studio (или Android SDK с `ANDROID_HOME`).
 
 ```bash

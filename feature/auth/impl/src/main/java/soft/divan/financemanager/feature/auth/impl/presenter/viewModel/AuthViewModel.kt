@@ -46,6 +46,8 @@ class AuthViewModel @Inject constructor(
     private val _eventFlow = MutableSharedFlow<AuthEvent>()
     val eventFlow = _eventFlow.asSharedFlow()
 
+    internal val demoReset = DemoReset()
+
     val authStatus = getAuthStatusUseCase()
 
     /** Идущий вход гостем. */
