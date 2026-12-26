@@ -35,16 +35,18 @@ jobs:
           set -euo pipefail
           sudo chown "$(id -un)" /dev/kvm
           tools="$ANDROID_HOME/cmdline-tools/latest/bin"
-          "$tools/sdkmanager" --install "emulator" "$IMAGE"
+          "$tools/sdkmanager" --install "platform-tools" "emulator" "$IMAGE"
           echo no | "$tools/avdmanager" create avd --name storage --package "$IMAGE" --force
       - name: Run SQLCipher, Keystore and vault tests
         shell: bash
         run: |
           set -euo pipefail
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          adb version
           "$ANDROID_HOME/emulator/emulator" -avd storage -no-window -no-snapshot -no-audio -no-boot-anim -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
           trap 'adb emu kill || true' EXIT
           # shellcheck disable=SC2016
-          timeout 300 bash -c 'adb wait-for-device; until [[ "$(adb shell getprop sys.boot_completed | tr -d "\\r")" == 1 ]]; do sleep 3; done'
+          timeout 300 bash -ec 'adb wait-for-device; until [[ "$(adb shell getprop sys.boot_completed | tr -d "\\r")" == 1 ]]; do sleep 3; done' || { tail -80 "$RUNNER_TEMP/emulator.log"; exit 1; }
           adb shell input keyevent 82
           ./gradlew :core:database:connectedDebugAndroidTest :core:security:connectedDebugAndroidTest :core:data:connectedDebugAndroidTest --continue --stacktrace --no-daemon
       - name: Save test reports
