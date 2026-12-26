@@ -23,8 +23,13 @@
   <b>English</b> · <a href="README.ru.md">Русский</a>
 </p>
 
-> **Status: pre-release.** The app runs in guest mode without an account; the road to v1.0 on Google Play
-> is tracked in the [milestone](https://github.com/IliaVoskoboinikov/Finance-Manager/milestone/1).
+[Preview APK v.0.2.0](https://github.com/IliaVoskoboinikov/Finance-Manager/releases/tag/v.0.2.0) · [Build](#getting-started) · [Gallery](https://iliavoskoboinikov.github.io/Finance-Manager/) · [Architecture](#architecture) · [Learn](docs/learn.md) · [First issues](docs/first-issues.md) · [Discussions](https://github.com/IliaVoskoboinikov/Finance-Manager/discussions)
+
+> **Use test data only.** In v.0.2.0 PIN may fail after process death. Updates can erase records. Yandex ID sign-in is unavailable.
+
+Choose guest mode, create an account with a zero balance, add RUB 1,000 in income and record a RUB 150 expense. Check for a RUB 850 balance and inspect history and analytics offline.
+
+![Downloads](https://img.shields.io/github/downloads/IliaVoskoboinikov/Finance-Manager/total) Counts release asset downloads, including repeats. Active user counts are unknown.
 
 ## Screenshots
 
@@ -44,9 +49,7 @@ Every screen and every `@Preview` of the app is also rendered by CI into a
 
 ## Download
 
-APKs are published as pre-releases on [GitHub Releases](https://github.com/IliaVoskoboinikov/Finance-Manager/releases) —
-grab the latest `app-release.apk` there, or build from source (see [Getting started](#getting-started)).
-Guest mode works without an account or network.
+For Android 8.0+ download `app-release.apk` from [GitHub Releases](https://github.com/IliaVoskoboinikov/Finance-Manager/releases). Use test data only. Copy records manually before updating. The features below describe `master`. The [PIN restoration fix](https://github.com/IliaVoskoboinikov/Finance-Manager/issues/136) is absent from v.0.2.0.
 
 <!-- Google Play badge goes here once the app is published (FM-211). -->
 

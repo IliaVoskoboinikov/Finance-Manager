@@ -4,6 +4,8 @@
 навигация, безопасность и инфраструктура качества — и почему именно так. Задачи и планы
 здесь не ведутся: они на [доске задач](https://github.com/users/IliaVoskoboinikov/projects/5).
 
+[Learn (English)](learn.md) · [First issues](first-issues.md) · [Работа с Codex](ai-assisted-development.md)
+
 ## Архитектура и модули
 
 - [Архитектура](./architecture.md) — слои приложения, потоки данных, ключевые паттерны.

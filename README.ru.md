@@ -23,8 +23,13 @@
   <a href="README.md">English</a> · <b>Русский</b>
 </p>
 
-> **Статус: pre-release.** Приложение работает в гостевом режиме без аккаунта; путь к v1.0 в Google
-> Play — в [milestone](https://github.com/IliaVoskoboinikov/Finance-Manager/milestone/1).
+[Preview APK v.0.2.0](https://github.com/IliaVoskoboinikov/Finance-Manager/releases/tag/v.0.2.0) · [Сборка](#как-запустить) · [Галерея](https://iliavoskoboinikov.github.io/Finance-Manager/) · [Архитектура](#архитектура) · [Learn](docs/learn.md) · [Первая задача](docs/first-issues.md) · [Обсуждения](https://github.com/IliaVoskoboinikov/Finance-Manager/discussions)
+
+> **Используй только тестовые данные.** В v.0.2.0 после завершения процесса блокировка PIN может не сработать. Обновление может удалить записи. Вход через Яндекс ID недоступен.
+
+Выбери гостевой режим, создай счёт с нулевым балансом, внеси доход 1000 ₽ и расход 150 ₽. Проверь баланс 850 ₽, историю и аналитику без сети.
+
+![Downloads](https://img.shields.io/github/downloads/IliaVoskoboinikov/Finance-Manager/total) Счётчик учитывает скачивания файлов всех релизов, включая повторные. Число активных пользователей неизвестно.
 
 ## Скриншоты
 
@@ -44,9 +49,7 @@
 
 ## Скачать
 
-APK выкладываются pre-release-сборками в [GitHub Releases](https://github.com/IliaVoskoboinikov/Finance-Manager/releases) —
-бери свежий `app-release.apk` там же, либо собирай из исходников (см. [Как запустить](#как-запустить)).
-Гостевой режим работает без аккаунта и без сети.
+Для Android 8.0+ скачай `app-release.apk` из [GitHub Releases](https://github.com/IliaVoskoboinikov/Finance-Manager/releases). Используй только тестовые данные. Перед обновлением сохрани записи вручную. Ниже описана ветка `master`. Исправление [PIN после завершения процесса](https://github.com/IliaVoskoboinikov/Finance-Manager/issues/136) отсутствует в v.0.2.0.
 
 <!-- Сюда — бейдж Google Play после публикации (FM-211). -->
 
