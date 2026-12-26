@@ -13,14 +13,10 @@ typealias DatabaseBuilder = RoomDatabase.Builder<FinanceManagerDatabase>
  * Общая настройка сборщика базы — для рабочей базы (SQLCipher) и тестовых баз, которые её
  * имитируют. Чистым in-memory базам для тестов DAO она не нужна: им нужны пустые таблицы.
  *
- * - засев справочника категорий: при создании файла и после деструктивного отката
- *   ([SeedDatabaseCallback]);
- * - до релиза — деструктивный откат при смене версии: реальных пользователей нет, данные
- *   залогиненного вернутся с сервера. Настоящие миграции с тестами — до релиза (FM-107).
+ * При отсутствии пути миграции файл сохраняется. Открытие завершится ошибкой.
  */
 fun DatabaseBuilder.withAppDefaults(): DatabaseBuilder = apply {
     addCallback(SeedDatabaseCallback())
-    fallbackToDestructiveMigration(dropAllTables = true)
 }
 
 /**

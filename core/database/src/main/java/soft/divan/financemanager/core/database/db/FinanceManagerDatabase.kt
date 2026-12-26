@@ -1,5 +1,8 @@
 package soft.divan.financemanager.core.database.db
 
+import androidx.room.AutoMigration
+import androidx.room.DeleteColumn
+import androidx.room.migration.AutoMigrationSpec
 import androidx.room.Database
 import androidx.room.RoomDatabase
 import androidx.room.TypeConverters
@@ -29,6 +32,9 @@ import soft.divan.financemanager.core.database.util.Converters
     // Версия 8: барьер порядка ищет предшественников по entityLocalId — сменились индексы outbox.
     // Версия 9: в outbox добавлен formerDependencyKey — старый счёт переносимой транзакции.
     // Версия 10: из transactions удалён accountServerId — id счёта для запроса берётся из строки счёта.
+    autoMigrations = [
+        AutoMigration(from = 9, to = 10, spec = RemoveCopiedAccountId::class)
+    ],
     version = 10,
     exportSchema = true
 )
@@ -40,3 +46,7 @@ abstract class FinanceManagerDatabase : RoomDatabase() {
     abstract fun currencyDao(): CurrencyDao
     abstract fun outboxDao(): OutboxDao
 }
+
+/** Связь со счётом сохраняется через accountLocalId, серверный id читается из account. */
+@DeleteColumn(tableName = "transactions", columnName = "accountServerId")
+internal class RemoveCopiedAccountId : AutoMigrationSpec

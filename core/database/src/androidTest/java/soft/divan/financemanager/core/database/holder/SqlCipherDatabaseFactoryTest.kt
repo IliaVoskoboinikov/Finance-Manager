@@ -3,6 +3,10 @@ package soft.divan.financemanager.core.database.holder
 import android.content.Context
 import android.os.SystemClock
 import android.util.Log
+import androidx.room.testing.MigrationTestHelper
+import androidx.test.platform.app.InstrumentationRegistry
+import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
+import soft.divan.financemanager.core.database.db.FinanceManagerDatabase
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import kotlinx.coroutines.flow.first
@@ -12,7 +16,6 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Before
@@ -148,27 +151,70 @@ class SqlCipherDatabaseFactoryTest {
     }
 
     @Test
-    fun destructiveMigrationReseedsTheEncryptedDatabase() = runBlocking {
-        // Зашифрованная база «старой» версии: данные есть, справочник пуст, user_version ниже
-        // текущей, а миграции нет — Room пересоздаст таблицы деструктивным откатом
-        factory.open(key(1)).also { opened ->
-            opened.database.currencyDao().insertCurrencies(listOf(CurrencyEntity("rub", "Рубль")))
-            opened.database.openHelper.writableDatabase.apply {
-                execSQL("DELETE FROM categories")
-                execSQL("PRAGMA user_version = $OLD_VERSION")
-            }
-            opened.close()
+    fun migrationFromNineKeepsEncryptedRecordsAndOutbox() {
+        System.loadLibrary("sqlcipher")
+        val helper = MigrationTestHelper(
+            InstrumentationRegistry.getInstrumentation(),
+            FinanceManagerDatabase::class.java,
+            emptyList(),
+            SupportOpenHelperFactory(RawKey.passphrase(key(1)))
+        )
+        val time = LATE_EVENING_UTC
+        val payload = """{"accountId":"s1","categoryId":"c1","amount":7.70,"dateTime":"$time"}"""
+        helper.createDatabase(DatabaseFiles.NAME, 9).use { db ->
+            db.execSQL("INSERT INTO currency VALUES ('rub','RUB')")
+            db.execSQL("INSERT INTO categories VALUES ('c1','$time','$time','Test','T',0)")
+            db.execSQL(
+                "INSERT INTO account VALUES ('a1','s1','Test','12.30','rub'," +
+                    "'$time','$time','SYNCED','Active')"
+            )
+            db.execSQL(
+                "INSERT INTO account VALUES ('a2','s2','Old','0','rub'," +
+                    "'$time','$time','SYNCED','Active')"
+            )
+            db.execSQL(
+                "INSERT INTO transactions VALUES ('t1','server-t1','a1','EXPENSE',NULL,'s2','c1'," +
+                    "'rub','7.70','$time','','$time','$time','PENDING_UPDATE')"
+            )
+            db.execSQL(
+                "INSERT INTO outbox VALUES (7,'TRANSACTION','t1','a1','a2','UPDATE','server-t1'," +
+                    "?,'key','PENDING',2,0,NULL,0,0)",
+                arrayOf(payload)
+            )
         }
-
-        val reopened = factory.open(key(1))
-        val categories = reopened.database.categoryDao().getAll().first()
-        val currency = reopened.database.currencyDao().getCurrencyById("rub")
-        reopened.close()
-
-        assertEquals(SEEDED_CATEGORIES, categories.size)
-        // Откат стёр прежние строки — значит, сработал именно он, а не обычное открытие
-        assertNull(currency)
+        helper.runMigrationsAndValidate(DatabaseFiles.NAME, 10, true).use { db ->
+            db.query("SELECT * FROM transactions").use { rows ->
+                assertEquals(-1, rows.getColumnIndex("accountServerId"))
+            }
+        }
         assertFalse(files.isPlaintext())
+        verifyMigratedRecords(payload)
+    }
+
+    private fun verifyMigratedRecords(payload: String) {
+        val reopened = factory.open(key(1))
+        try {
+            val query = "SELECT a.balance, t.amount, o.sequenceNo, o.idempotencyKey, o.attemptCount, " +
+                "o.payload, o.status, o.dependencyKey, o.formerDependencyKey, o.targetServerId " +
+                "FROM account a JOIN transactions t ON a.localId = t.accountLocalId " +
+                "JOIN outbox o ON t.localId = o.entityLocalId WHERE a.serverId = 's1'"
+            reopened.database.openHelper.readableDatabase.query(query).use { rows ->
+                assertEquals(1, rows.count)
+                assertTrue(rows.moveToFirst())
+                assertEquals("12.30", rows.getString(0))
+                assertEquals("7.70", rows.getString(1))
+                assertEquals(7L, rows.getLong(2))
+                assertEquals("key", rows.getString(3))
+                assertEquals(2, rows.getInt(4))
+                assertEquals(payload, rows.getString(5))
+                assertEquals("PENDING", rows.getString(6))
+                assertEquals("a1", rows.getString(7))
+                assertEquals("a2", rows.getString(8))
+                assertEquals("server-t1", rows.getString(9))
+            }
+        } finally {
+            reopened.close()
+        }
     }
 
     private fun key(seed: Int) = ByteArray(RawKey.KEY_SIZE) { (it * seed + seed).toByte() }
@@ -193,8 +239,6 @@ class SqlCipherDatabaseFactoryTest {
         const val TAG = "SqlCipherTest"
         const val SEEDED_CATEGORIES = 24
 
-        /** Версия схемы ниже текущей, до которой нет миграции. */
-        const val OLD_VERSION = 3
         const val RAW_KEY_OPEN_BUDGET_MS = 1_000L
 
         /** Формат `TimeMapper.toApi`; в поясах восточнее UTC это уже следующий день. */
