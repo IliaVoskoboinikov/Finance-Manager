@@ -33,6 +33,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
           sudo chown "$(id -un)" /dev/kvm
           tools="$ANDROID_HOME/cmdline-tools/latest/bin"
           "$tools/sdkmanager" --install "platform-tools" "emulator" "$IMAGE"
@@ -43,6 +46,7 @@ jobs:
           set -euo pipefail
           export PATH="$ANDROID_HOME/platform-tools:$PATH"
           adb version
+          "$ANDROID_HOME/emulator/emulator" -list-avds | grep -Fx storage
           "$ANDROID_HOME/emulator/emulator" -avd storage -no-window -no-snapshot -no-audio -no-boot-anim -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
           trap 'adb emu kill || true' EXIT
           # shellcheck disable=SC2016
