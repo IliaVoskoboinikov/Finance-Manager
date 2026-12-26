@@ -118,13 +118,19 @@ class SqlCipherDatabaseFactoryTest {
         val dao = opened.database.transactionDao()
         dao.insert(transaction(date = LATE_EVENING_UTC))
 
-        val month = dao.getByAccountAndPeriod(ACCOUNT, "2026-09-01", "2026-09-24").first()
-        val day = dao.getByAccountAndPeriod(ACCOUNT, "2026-09-24", "2026-09-24").first()
+        val date = Instant.parse(LATE_EVENING_UTC).atZone(ZoneId.systemDefault()).toLocalDate()
+        val lastDay = date.toString()
+        val firstDay = date.withDayOfMonth(1).toString()
+        val month = dao.getByAccountAndPeriod(ACCOUNT, firstDay, lastDay).first()
+        val day = dao.getByAccountAndPeriod(ACCOUNT, lastDay, lastDay).first()
+        val nextDay = date.plusDays(1).toString()
+        val outside = dao.getByAccountAndPeriod(ACCOUNT, nextDay, nextDay).first()
         opened.close()
 
         Log.i(TAG, "Period query: month=${month.size}, day=${day.size}")
         assertEquals(1, day.size)
         assertEquals(1, month.size)
+        assertTrue(outside.isEmpty())
     }
 
     @Test

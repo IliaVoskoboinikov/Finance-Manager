@@ -22,7 +22,7 @@ flowchart TD
     pushM --> dep["dependency-submission.yml<br/>граф зависимостей → GitHub"]
     pushT["push в tests/**"] --> cdt["cd_tests.yml — App test"]
     pushR["push в releases/**"] --> cdr["cd_release.yml — App release"]
-    pushR --> sec
+    cdr --> sec
     cdr -->|"гейт качества<br/>(workflow_call)"| ci
     ci -->|"workflow_run<br/>(зелёный push в master)"| pages["pages.yml — Pages"]
     pages --> art6["Сайт: карта навигации,<br/>галерея превью, отчёт Aalekh"]
@@ -265,7 +265,7 @@ flowchart LR
 
 ## Security (`security.yml`)
 
-Две джобы, триггеры — вызов из cd_release.yml, `pull_request` + `push` в `master` / `releases/**`:
+Две джобы, триггеры — вызов из `cd_release.yml`, `pull_request` и `push` в `master`:
 
 * **`secret-scan`** — [gitleaks](https://github.com/gitleaks/gitleaks-action) по всей истории
   (`fetch-depth: 0`, иначе секрет, удалённый последним коммитом, не найдётся). Прямо

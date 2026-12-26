@@ -52,7 +52,9 @@ jobs:
           # shellcheck disable=SC2016
           timeout 300 bash -ec 'adb wait-for-device; until [[ "$(adb shell getprop sys.boot_completed | tr -d "\\r")" == 1 ]]; do sleep 3; done' || { tail -80 "$RUNNER_TEMP/emulator.log"; exit 1; }
           adb shell input keyevent 82
-          ./gradlew :core:database:connectedDebugAndroidTest :core:security:connectedDebugAndroidTest :core:data:connectedDebugAndroidTest --continue --stacktrace --no-daemon
+          # Компиляция соседних модулей не должна конкурировать с замерами на эмуляторе.
+          ./gradlew :core:database:assembleDebugAndroidTest :core:security:assembleDebugAndroidTest :core:data:assembleDebugAndroidTest
+          ./gradlew --no-parallel --max-workers=1 :core:database:connectedDebugAndroidTest :core:security:connectedDebugAndroidTest :core:data:connectedDebugAndroidTest --continue --stacktrace --no-daemon
       - name: Save test reports
         if: always()
         uses: actions/upload-artifact@v7
