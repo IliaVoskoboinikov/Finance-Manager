@@ -20,7 +20,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api: [30, 36]
+        include:
+          - api: 30
+            zone: America/Los_Angeles
+          - api: 36
+            zone: Asia/Tokyo
     name: Storage on API ${{ matrix.api }}
     env:
       IMAGE: system-images;android-${{ matrix.api }};google_apis;x86_64
@@ -47,7 +51,7 @@ jobs:
           export PATH="$ANDROID_HOME/platform-tools:$PATH"
           adb version
           "$ANDROID_HOME/emulator/emulator" -list-avds | grep -Fx storage
-          "$ANDROID_HOME/emulator/emulator" -avd storage -no-window -no-snapshot -no-audio -no-boot-anim -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          "$ANDROID_HOME/emulator/emulator" -avd storage -timezone "${{ matrix.zone }}" -no-window -no-snapshot -no-audio -no-boot-anim -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
           trap 'adb emu kill || true' EXIT
           # shellcheck disable=SC2016
           timeout 300 bash -ec 'adb wait-for-device; until [[ "$(adb shell getprop sys.boot_completed | tr -d "\\r")" == 1 ]]; do sleep 3; done' || { tail -80 "$RUNNER_TEMP/emulator.log"; exit 1; }
