@@ -180,26 +180,34 @@ class LocalDataVaultTest {
     }
 
     @Test
-    fun `plaintext database from before encryption is replaced silently`() = vaultTest {
+    fun `plaintext database without a key is preserved until an explicit wipe`() = vaultTest {
         harness.files.file.parentFile!!.mkdirs()
         SQLiteDatabase.openOrCreateDatabase(harness.files.file, null).use {
             it.execSQL("CREATE TABLE legacy (id INTEGER)")
+            it.execSQL("INSERT INTO legacy VALUES (42)")
         }
 
+        repeat(2) {
+            vault.initialize()
+            assertThat(vault.state.value).isEqualTo(LocalDataState.KeyLost)
+            assertThat(harness.store.read()).isNull()
+            val path = harness.files.file.path
+            SQLiteDatabase.openDatabase(path, null, SQLiteDatabase.OPEN_READONLY).use { db ->
+                db.rawQuery("SELECT id FROM legacy", null).use { rows ->
+                    assertThat(rows.moveToFirst()).isTrue()
+                    assertThat(rows.getInt(0)).isEqualTo(42)
+                }
+            }
+            harness.restart()
+        }
         vault.initialize()
-
-        val legacyTables = harness.holder.withDatabase { db ->
-            db.openHelper.readableDatabase
-                .query("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'legacy'")
-                .use { it.count }
-        }
+        vault.wipe()
         assertThat(vault.state.value).isEqualTo(LocalDataState.Open)
-        assertThat(legacyTables).isZero()
         assertThat(categories()).hasSize(SEEDED_CATEGORIES)
     }
 
     @Test
-    fun `plaintext check applies only to files from before the keys existed`() = vaultTest {
+    fun `existing keyset reopens its own database`() = vaultTest {
         vault.initialize()
         harness.holder.withDatabase {
             it.currencyDao().insertCurrencies(
