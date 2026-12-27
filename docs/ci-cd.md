@@ -22,7 +22,7 @@ flowchart TD
     pushM --> dep["dependency-submission.yml<br/>граф зависимостей → GitHub"]
     pushT["push в tests/**"] --> cdt["cd_tests.yml — App test"]
     pushR["push в releases/**"] --> cdr["cd_release.yml — App release"]
-    pushR --> sec
+    cdr --> sec
     cdr -->|"гейт качества<br/>(workflow_call)"| ci
     ci -->|"workflow_run<br/>(зелёный push в master)"| pages["pages.yml — Pages"]
     pages --> art6["Сайт: карта навигации,<br/>галерея превью, отчёт Aalekh"]
@@ -265,7 +265,7 @@ flowchart LR
 
 ## Security (`security.yml`)
 
-Две джобы, триггеры — `pull_request` + `push` в `master` / `releases/**`:
+Две джобы, триггеры — вызов из `cd_release.yml`, `pull_request` и `push` в `master` или `releases/**`.
 
 * **`secret-scan`** — [gitleaks](https://github.com/gitleaks/gitleaks-action) по всей истории
   (`fetch-depth: 0`, иначе секрет, удалённый последним коммитом, не найдётся). Прямо
@@ -334,6 +334,9 @@ flowchart LR
     v["validate-version<br/>парсит имя ветки"] --> apk["build-apk<br/>assembleRelease"]
     v --> aab["build-aab<br/>bundleRelease"]
     v --> gate["quality-gate<br/>ci.yml, release-gate: true"]
+    v --> device["device-tests"]
+    v --> scan["secret-scan"]
+    device & scan --> tg & play & gh
     apk --> tg["report-telegram<br/>APK в чат (тред «release»)"]
     aab --> play["publish-play<br/>Google Play, track=internal, status=draft"]
     apk --> gh["github-release<br/>черновик релиза: тег v.X.Y.Z,<br/>APK + AAB, авто-changelog"]
@@ -342,6 +345,10 @@ flowchart LR
     gate --> play
     gate --> gh
 ```
+
+[Инструментальные тесты](../.github/workflows/device-tests.yml) проверяют SQLCipher, Keystore и хранилище на эмуляторах API 30 и 36. Запуск по понедельникам в 03:17 UTC, вручную, при изменении workflow или androidTest в PR и перед публикацией. Отчёты хранятся 7 дней. На локальном эмуляторе запусти `./gradlew :core:database:connectedDebugAndroidTest :core:security:connectedDebugAndroidTest :core:data:connectedDebugAndroidTest`. Ручная матрица устройств остаётся обязательной.
+
+Для отправки в Telegram, Play и создания черновика GitHub нужны успешные `device-tests`, [secret-scan](../.github/workflows/security.yml) и `quality-gate`. Первые два запускаются без передачи секретов приложения.
 
 **Публикация только после зелёного гейта.** Джоба `quality-gate` вызывает `ci.yml` как reusable
 workflow с `release-gate: true` — те же проверки, что в CI, полным прогоном. Сборки APK и AAB
@@ -506,8 +513,9 @@ CI намеренно тонкий, поэтому «где что настро�
 - **Тринадцать джоб — тринадцать холодных сборок.** Общего build cache между джобами нет,
   поэтому новые проверки по возможности встраиваются шагом в джобу, которая уже собирает
   нужное, — так подключён `navCheck`.
-- **Гейт релиза — только `ci.yml`.** Secret scan (`security.yml`) на `releases/**` идёт отдельным
-  воркфлоу и публикацию не блокирует.
+- На `releases/**` независимая проверка Security охватывает даже изменения только в Markdown
+  и ветки с неверной версией. При сборке релиза проверка повторяется внутри `cd_release.yml`.
+  Все три канала публикации ждут `secret-scan`, `device-tests` и `quality-gate` через `needs`.
 - **Скриншот-тесты Compose Preview не подключаются** — подробности в
   [testing.md → Ограничения](./testing.md#ограничения).
 

@@ -1,6 +1,7 @@
 name: Security
 
 on:
+  workflow_call:
   push:
     branches:
       - master
@@ -8,7 +9,7 @@ on:
   pull_request:
 
 concurrency:
-  group: security-${{ github.ref }}
+  group: security-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
 
 permissions:
@@ -20,6 +21,8 @@ jobs:
   # keystore-пароли (только переменные окружения).
   secret-scan:
     name: Secret scan (gitleaks)
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
