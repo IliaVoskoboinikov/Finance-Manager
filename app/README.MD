@@ -105,9 +105,9 @@ graph TB
 
 ## Offline demo
 
-На чистом клоне с JDK 21 и SDK 36 запусти `./gradlew -PofflineDemo=true :app:installDebug`.
-Приложение **Finance Manager Demo** ставится отдельно как `soft.divan.financemanager.demo`.
-В манифесте нет INTERNET и FirebaseInitProvider. Сборка с этим флагом отключает release.
+С JDK 21 и SDK 36 запусти `./gradlew -PofflineDemo=true :app:installDebug`.
+Приложение **Finance Manager Demo** (на русском **Finance Manager Демо**) ставится отдельно как `soft.divan.financemanager.demo`.
+В манифесте нет INTERNET и FirebaseInitProvider. Демо не обрабатывает локальный Firebase-конфиг. Сборка с этим флагом отключает release.
 Для установки обычной версии убери флаг. Вводи только вымышленные данные.
 
 Нажми «Открыть демо». Проверь остатки в трёх валютах и историю за полгода.

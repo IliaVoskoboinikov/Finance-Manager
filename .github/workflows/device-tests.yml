@@ -2,6 +2,11 @@ name: Android device tests
 
 on:
   workflow_call:
+    inputs:
+      storage-only:
+        description: Skip the offline demo for regular releases
+        type: boolean
+        default: false
   workflow_dispatch:
   schedule:
     - cron: '17 3 * * 1'
@@ -43,7 +48,9 @@ jobs:
           tools="$ANDROID_HOME/cmdline-tools/latest/bin"
           "$tools/sdkmanager" --install "platform-tools" "emulator" "$IMAGE"
           echo no | "$tools/avdmanager" create avd --name storage --package "$IMAGE" --force
-      - name: Run SQLCipher, Keystore and vault tests
+      - name: Run storage and optional demo tests
+        env:
+          STORAGE_ONLY: ${{ inputs.storage-only }}
         shell: bash
         run: |
           set -euo pipefail
@@ -55,10 +62,15 @@ jobs:
           # shellcheck disable=SC2016
           timeout 300 bash -ec 'adb wait-for-device; until [[ "$(adb shell getprop sys.boot_completed | tr -d "\\r")" == 1 ]]; do sleep 3; done' || { tail -80 "$RUNNER_TEMP/emulator.log"; exit 1; }
           adb shell input keyevent 82
-          ./gradlew -PofflineDemo=true :app:connectedDebugAndroidTest --stacktrace --no-daemon
+          # Прогоны независимы, код ошибки любого из них сохраняется до конца шага.
+          result=0
           # Компиляция соседних модулей не должна конкурировать с замерами на эмуляторе.
-          ./gradlew :core:database:assembleDebugAndroidTest :core:security:assembleDebugAndroidTest :core:data:assembleDebugAndroidTest
-          ./gradlew --no-parallel --max-workers=1 :core:database:connectedDebugAndroidTest :core:security:connectedDebugAndroidTest :core:data:connectedDebugAndroidTest --continue --stacktrace --no-daemon
+          ./gradlew :core:database:assembleDebugAndroidTest :core:security:assembleDebugAndroidTest :core:data:assembleDebugAndroidTest || result=$?
+          ./gradlew --no-parallel --max-workers=1 :core:database:connectedDebugAndroidTest :core:security:connectedDebugAndroidTest :core:data:connectedDebugAndroidTest --continue --stacktrace --no-daemon || result=$?
+          if [[ "$STORAGE_ONLY" != true ]]; then
+            ./gradlew -PofflineDemo=true :app:connectedDebugAndroidTest --stacktrace --no-daemon || result=$?
+          fi
+          exit "$result"
       - name: Save test reports
         if: always()
         uses: actions/upload-artifact@v7

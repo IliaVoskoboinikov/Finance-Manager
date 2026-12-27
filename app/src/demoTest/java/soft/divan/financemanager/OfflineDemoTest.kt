@@ -7,7 +7,9 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import com.google.firebase.FirebaseApp
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import soft.divan.financemanager.feature.auth.impl.R as AuthResources
@@ -28,6 +30,7 @@ class OfflineDemoTest {
         awaitText(activity.getString(AuthResources.string.demo_start)).performClick()
         awaitText(activity.getString(R.string.account)).performClick()
         awaitText("Demo · RUB").assertIsDisplayed()
+        assertTrue(FirebaseApp.getApps(activity).isEmpty())
     }
 
     private fun awaitText(text: String) = with(compose) {
