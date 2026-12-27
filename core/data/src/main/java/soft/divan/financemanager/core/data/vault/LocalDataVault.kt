@@ -94,12 +94,8 @@ class LocalDataVault @Inject constructor(
     private suspend fun restore(): LocalDataState {
         val keyset = readKeyset().getOrElse { return keyLost(it) }
         core.deleteOrphans(keyset)
-        if (keyset == null && files.isPlaintext()) {
-            // Файл от сборки без шифрования (набора ключей тогда ещё не было): SQLCipher его не
-            // откроет, а реальных пользователей у приложения нет — база создаётся заново
-            Log.w(TAG, "Replacing a plaintext database left by a pre-encryption build")
-            core.holder.wipe()
-        }
+        // Файл без набора ключей может принадлежать старому preview. Не затираем его
+        // при запуске. Удаление возможно только после явного подтверждения пользователя.
         return when {
             keyset == null && files.exists() -> keyLost(null)
             keyset == null -> createFresh()

@@ -135,6 +135,7 @@ androidx-tracing-ktx = { module = "androidx.tracing:tracing-ktx", version.ref = 
 # Datastore & Storage
 androidx-datastore-core = { group = "androidx.datastore", name = "datastore-core-android", version.ref = "datastore" }
 androidx-datastore-preferences = { module = "androidx.datastore:datastore-preferences", version.ref = "datastore" }
+androidx-room-testing = { module = "androidx.room:room-testing", version.ref = "room" }
 androidx-room-runtime = { group = "androidx.room", name = "room-runtime-android", version.ref = "room" }
 androidx-room-compiler = { group = "androidx.room", name = "room-compiler", version.ref = "room" }
 androidx-room-ktx = { module = "androidx.room:room-ktx", version.ref = "room" }
@@ -254,6 +255,7 @@ security-constraints-ktlint = ["logback-classic", "logback-core"]
 ##############################################
 
 [plugins]
+room = { id = "androidx.room", version.ref = "room" }
 
 # Android & Kotlin
 android-application = { id = "com.android.application", version.ref = "agp" }
