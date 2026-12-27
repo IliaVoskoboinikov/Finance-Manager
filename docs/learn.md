@@ -1,6 +1,6 @@
 # Learn Finance Manager
 
-[Русский практикум для студентов](learn.ru.md) · Follow one expense through MVVM, Room and sync. Compare guest access with account sign-in and explore Gradle boundary checks.
+[Инженерные решения Finance Manager (RU)](learn.ru.md) · Six short articles on transaction boundaries, offline-first sync, token refresh, MVVM, module contracts and Gradle plugins.
 
 Follow a transaction from a screen to durable storage. The linked guides give the full implementation details in Russian.
 

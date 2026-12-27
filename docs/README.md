@@ -4,7 +4,7 @@
 навигация, безопасность и инфраструктура качества — и почему именно так. Задачи и планы
 здесь не ведутся: они на [доске задач](https://github.com/users/IliaVoskoboinikov/projects/5).
 
-[Студентам · путь одного расхода](learn.ru.md) · [Learn (English)](learn.md) · [First issues](first-issues.md) · [Работа с Codex](ai-assisted-development.md)
+[Студентам · инженерные решения Android](learn.ru.md) · [Learn (English)](learn.md) · [First issues](first-issues.md) · [Работа с Codex](ai-assisted-development.md)
 
 ## Архитектура и модули
 

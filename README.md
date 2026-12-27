@@ -23,7 +23,7 @@
   <b>English</b> · <a href="README.ru.md">Русский</a>
 </p>
 
-[Preview APK v.0.2.0](https://github.com/IliaVoskoboinikov/Finance-Manager/releases/tag/v.0.2.0) · [Build](#getting-started) · [Gallery](https://iliavoskoboinikov.github.io/Finance-Manager/) · [Architecture](#architecture) · [Learn](docs/learn.md) · [Student guide (RU)](docs/learn.ru.md) · [First issues](docs/first-issues.md) · [Discussions](https://github.com/IliaVoskoboinikov/Finance-Manager/discussions)
+[Preview APK v.0.2.0](https://github.com/IliaVoskoboinikov/Finance-Manager/releases/tag/v.0.2.0) · [Build](#getting-started) · [Gallery](https://iliavoskoboinikov.github.io/Finance-Manager/) · [Architecture](#architecture) · [Learn](docs/learn.md) · [Engineering articles (RU)](docs/learn.ru.md) · [First issues](docs/first-issues.md) · [Discussions](https://github.com/IliaVoskoboinikov/Finance-Manager/discussions)
 
 > **Use test data only.** In v.0.2.0 PIN may fail after process death. Updates can erase records. Yandex ID sign-in is unavailable.
 
