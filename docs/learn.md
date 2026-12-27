@@ -1,5 +1,7 @@
 # Learn Finance Manager
 
+[Русский практикум для студентов](learn.ru.md) · Follow one expense through MVVM, Room and sync. Compare guest access with account sign-in and explore Gradle boundary checks.
+
 Follow a transaction from a screen to durable storage. The linked guides give the full implementation details in Russian.
 
 ## 1. Find a screen

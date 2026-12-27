@@ -23,7 +23,7 @@
   <a href="README.md">English</a> · <b>Русский</b>
 </p>
 
-[Preview APK v.0.2.0](https://github.com/IliaVoskoboinikov/Finance-Manager/releases/tag/v.0.2.0) · [Сборка](#как-запустить) · [Галерея](https://iliavoskoboinikov.github.io/Finance-Manager/) · [Архитектура](#архитектура) · [Learn](docs/learn.md) · [Первая задача](docs/first-issues.md) · [Обсуждения](https://github.com/IliaVoskoboinikov/Finance-Manager/discussions)
+[Preview APK v.0.2.0](https://github.com/IliaVoskoboinikov/Finance-Manager/releases/tag/v.0.2.0) · [Сборка](#как-запустить) · [Галерея](https://iliavoskoboinikov.github.io/Finance-Manager/) · [Архитектура](#архитектура) · [Студентам](docs/learn.ru.md) · [Первая задача](docs/first-issues.md) · [Обсуждения](https://github.com/IliaVoskoboinikov/Finance-Manager/discussions)
 
 > **Используй только тестовые данные.** В v.0.2.0 после завершения процесса блокировка PIN может не сработать. Обновление может удалить записи. Вход через Яндекс ID недоступен.
 
