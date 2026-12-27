@@ -26,7 +26,25 @@ repositories {
     gradlePluginPortal()
 }
 
+// TestKit загружает плагины, которые в приложении объявлены через apply false.
+val firebaseTestPlugins = configurations.create("firebaseTestPlugins") {
+    isCanBeConsumed = false
+}
+
+tasks.processTestResources {
+    from(rootProject.layout.projectDirectory.file("../gradle/libs.versions.toml"))
+}
+
+tasks.pluginUnderTestMetadata {
+    pluginClasspath.from(firebaseTestPlugins)
+}
+
 dependencies {
+    firebaseTestPlugins(libs.agp)
+    firebaseTestPlugins(libs.gms.gradle.plugin)
+    val crashlyticsVersion = libs.versions.firebaseCrashlyticsPlugin.get()
+    firebaseTestPlugins("com.google.firebase:firebase-crashlytics-gradle:$crashlyticsVersion")
+
     compileOnly(libs.agp)
     compileOnly(libs.kotlin.gradle.plugin)
     compileOnly(libs.compose.plugin)

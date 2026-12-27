@@ -1,5 +1,6 @@
 import com.android.build.api.dsl.ApplicationExtension
 import com.google.gms.googleservices.GoogleServicesPlugin
+import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
 import org.gradle.api.Plugin
 import org.gradle.api.Project
 import org.gradle.kotlin.dsl.configure
@@ -23,7 +24,7 @@ class AndroidAppFirebaseConventionPlugin : Plugin<Project> {
                 // без Firebase (Crashlytics, FCM), см. CrashlyticsLogger и PushSubscriptionManagerImpl.
                 // Релиз без файла не выйдет: в cd_release.yml секрет обязателен.
                 extensions.configure<GoogleServicesPlugin.GoogleServicesPluginConfig> {
-                    missingGoogleServicesStrategy = GoogleServicesPlugin.MissingGoogleServicesStrategy.WARN
+                    missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN
                 }
             }
 
