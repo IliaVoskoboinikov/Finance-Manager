@@ -81,20 +81,13 @@ import soft.divan.financemanager.uikit.theme.YandexRed
 @Composable
 fun AuthScreen(
     onAuthSuccess: () -> Unit,
+    modifier: Modifier = Modifier,
     viewModel: AuthViewModel = hiltViewModel(),
     snackbarHostState: SnackbarHostState = remember { SnackbarHostState() }
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val currentOnAuthSuccess by rememberUpdatedState(onAuthSuccess)
-
-    // Экран Яндекса появляется не мгновенно: второй тап до его появления открыл бы его ещё раз.
-    // Флаг переживает смерть процесса, результат Яндекса после неё всё равно придёт и сбросит его.
-    var isYandexLaunched by rememberSaveable { mutableStateOf(false) }
-    val yandexLauncher = rememberLauncherForActivityResult(viewModel.yandexAuthContract) { result ->
-        isYandexLaunched = false
-        viewModel.onYandexResult(result)
-    }
 
     LaunchedEffect(Unit) {
         viewModel.eventFlow.collect { event ->
@@ -114,7 +107,28 @@ fun AuthScreen(
         }
     }
 
+    if (context.isOfflineDemo) {
+        val state = uiState
+        DemoContent(
+            onClick = { viewModel.onAction(AuthAction.OnGuestClick) },
+            modifier = modifier,
+            loading = state is AuthUiState.Loading,
+            loginFailed = state is AuthUiState.Error ||
+                (state as? AuthUiState.Success)?.errorMessage != null
+        )
+        return
+    }
+
+    // Экран Яндекса появляется не мгновенно: второй тап до его появления открыл бы его ещё раз.
+    // Флаг переживает смерть процесса, результат Яндекса после неё всё равно придёт и сбросит его.
+    var isYandexLaunched by rememberSaveable { mutableStateOf(false) }
+    val yandexLauncher = rememberLauncherForActivityResult(viewModel.yandexAuthContract) { result ->
+        isYandexLaunched = false
+        viewModel.onYandexResult(result)
+    }
+
     AuthContent(
+        modifier = modifier,
         uiState = uiState,
         actions = AuthActions(
             onUpdateName = { viewModel.onAction(AuthAction.UpdateName(it)) },

@@ -185,6 +185,14 @@ Namespace формируется автоматически на основе `p
 - Firebase BOM
 - Crashlytics
 
+Плагин `AndroidAppFirebaseConventionPlugin` применяет плагины Google Services и Crashlytics
+по умолчанию и при `-PofflineDemo=false`. Только точная строка `-PofflineDemo=true` отключает
+оба плагина. Локальный Firebase-конфиг тогда не обрабатывается. Зависимости Firebase BOM
+и Crashlytics остаются в classpath приложения, так как их API нужны общему коду.
+
+Из корня репозитория запусти `./gradlew -p build-logic :convention:test --tests FirebaseConventionFunctionalTest`.
+TestKit проверяет плагины без свойства и при значениях `false`, `true` и `TRUE`.
+
 Конфигурация по buildType:
 
 - `debug` → crashlytics disabled

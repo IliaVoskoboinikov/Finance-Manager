@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
+
+    <application
+        android:label="@string/demo_name"
+        android:usesCleartextTraffic="false"
+        tools:replace="android:label,android:usesCleartextTraffic">
+        <activity
+            android:name=".presenter.MainActivity"
+            android:label="@string/demo_name"
+            tools:replace="android:label" />
+        <activity
+            android:name="androidx.activity.ComponentActivity"
+            android:exported="false"
+            tools:replace="android:exported" />
+        <!-- Удаляем обработчик OAuth из зависимости. В итоговом APK Activity отсутствует. -->
+        <activity
+            android:name="com.yandex.authsdk.internal.ChromeTabDataActivity"
+            tools:ignore="MissingClass"
+            tools:node="remove" />
+        <provider
+            android:name="com.google.firebase.provider.FirebaseInitProvider"
+            tools:node="remove" />
+    </application>
+</manifest>

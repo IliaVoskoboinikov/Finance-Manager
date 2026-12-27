@@ -48,6 +48,7 @@ class App : Application() {
         applicationScope.launch { initializeLocalData() }
         ProcessLifecycleOwner.get().lifecycle.addObserver(localDataAutoLock)
         applicationScope.launch(ioDispatcher) { legacyHttpCache.delete() }
+        if (packageName == "soft.divan.financemanager.demo") return
         applicationScope.launch(Dispatchers.Default) {
             syncInitializer.initialize()
         }

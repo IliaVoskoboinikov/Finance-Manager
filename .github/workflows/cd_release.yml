@@ -81,6 +81,8 @@ jobs:
     permissions:
       contents: read
     uses: ./.github/workflows/device-tests.yml
+    with:
+      storage-only: true
 
   secret-scan:
     needs: validate-version

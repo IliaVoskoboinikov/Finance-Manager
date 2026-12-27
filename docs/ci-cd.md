@@ -554,3 +554,11 @@ CI намеренно тонкий, поэтому «где что настро�
 | [`build.gradle.kts`](../build.gradle.kts) | Kover (фильтры + порог), Detekt, KtLint. |
 | [`build-logic/convention/`](../build-logic/convention/) | Версия, подпись, R8, Ruler, build-time tracker, проверка архитектуры. |
 | [`config/detekt/detekt.yml`](../config/detekt/detekt.yml) | Правила Detekt. |
+
+## Проверка демоверсии
+
+На PR, по расписанию и при ручном запуске после тестов хранилища выполняется Compose-тест демопакета.
+Если один набор тестов падает, второй всё равно выполняется, а проверка завершается ошибкой.
+Для обычного релиза `cd_release.yml` передаёт `storage-only: true`, поэтому демотест на выпуск не влияет.
+Демотест проверяет applicationId, отсутствие права INTERNET, переход к счетам и отсутствие инициализации Firebase.
+Локальная команда и ограничения приведены в [описании демо](../app/README.MD#offline-demo).

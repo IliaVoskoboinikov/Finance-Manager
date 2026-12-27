@@ -18,6 +18,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -70,6 +71,17 @@ fun ProfileScreen(
     onNavigateToAuth: () -> Unit,
     viewModel: AuthViewModel = hiltViewModel()
 ) {
+    val context = LocalContext.current
+    if (context.isOfflineDemo) {
+        val resetModel = viewModel.demoReset
+        val resetState by resetModel.state.collectAsStateWithLifecycle()
+        DemoContent(
+            onClick = { resetModel.request { context.resetDemo() } },
+            reset = true,
+            resetState = resetState
+        )
+        return
+    }
     val authStatus by viewModel.authStatus.collectAsStateWithLifecycle(
         initialValue = AuthStatus.UNAUTHORIZED
     )
