@@ -1,6 +1,7 @@
 plugins {
     alias(libs.plugins.soft.divan.core)
     alias(libs.plugins.soft.divan.hilt)
+    alias(libs.plugins.room)
 }
 
 // Типизированный DSL, а не `android {}`: в AGP 9 старый аксессор падает на приведении типа
@@ -11,11 +12,17 @@ extensions.configure<com.android.build.api.dsl.LibraryExtension> {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    sourceSets.getByName("androidTest").assets.srcDir("schemas")
+
     testOptions {
         unitTests {
             isIncludeAndroidResources = true
         }
     }
+}
+
+room {
+    schemaDirectory("$projectDir/schemas")
 }
 
 dependencies {
@@ -28,6 +35,7 @@ dependencies {
     // Robolectric-тесты DAO на in-memory Room
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.test.core)
+    androidTestImplementation(libs.androidx.room.testing)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.test.runner)
 }

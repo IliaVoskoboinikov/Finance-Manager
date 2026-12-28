@@ -1,9 +1,11 @@
 package soft.divan.financemanager.core.database.db
 
-import android.content.Context
-import androidx.room.Room
-import androidx.room.RoomDatabase
 import soft.divan.financemanager.core.database.holder.DatabaseFiles
+import androidx.room.Room
+import java.time.Clock
+import soft.divan.financemanager.core.database.seed.DemoSeed
+import android.content.Context
+import androidx.room.RoomDatabase
 import soft.divan.financemanager.core.database.seed.SeedDatabaseCallback
 
 /** Сборщик базы приложения. */
@@ -13,15 +15,11 @@ typealias DatabaseBuilder = RoomDatabase.Builder<FinanceManagerDatabase>
  * Общая настройка сборщика базы — для рабочей базы (SQLCipher) и тестовых баз, которые её
  * имитируют. Чистым in-memory базам для тестов DAO она не нужна: им нужны пустые таблицы.
  *
- * - засев справочника категорий: при создании файла и после деструктивного отката
- *   ([SeedDatabaseCallback]);
- * - миграции черновиков с версии 10 на 12;
- * - до релиза — деструктивный откат для версий без пути миграции (FM-107).
+ * При отсутствии пути миграции файл сохраняется. Открытие завершится ошибкой.
  */
 fun DatabaseBuilder.withAppDefaults(): DatabaseBuilder = apply {
     addCallback(SeedDatabaseCallback())
     addMigrations(FormDraftMigration, DraftMoneyCurrencyMigration)
-    fallbackToDestructiveMigration(dropAllTables = true)
 }
 
 /**
@@ -32,3 +30,11 @@ fun DatabaseBuilder.withAppDefaults(): DatabaseBuilder = apply {
 fun appDatabaseBuilder(context: Context): DatabaseBuilder =
     Room.databaseBuilder(context, FinanceManagerDatabase::class.java, DatabaseFiles.NAME)
         .withAppDefaults()
+        .withDemoIfEligible(context.packageName, Clock.systemUTC())
+
+internal fun DatabaseBuilder.withDemoIfEligible(
+    packageName: String,
+    clock: Clock
+): DatabaseBuilder = apply {
+    if (packageName == "soft.divan.financemanager.demo") addCallback(DemoSeed(clock))
+}

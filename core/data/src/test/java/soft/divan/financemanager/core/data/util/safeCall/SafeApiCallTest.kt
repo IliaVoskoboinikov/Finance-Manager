@@ -1,7 +1,9 @@
 package soft.divan.financemanager.core.data.util.safeCall
 
+import io.mockk.Called
 import io.mockk.mockk
 import io.mockk.verify
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.assertj.core.api.Assertions.assertThat
@@ -158,5 +160,19 @@ class SafeApiCallTest {
 
         verify(exactly = 0) { errorLogger.recordError(any<Throwable>()) }
         verify(exactly = 0) { errorLogger.recordError(any<String>()) }
+    }
+
+    @Test
+    fun `CancellationException is rethrown and not logged`() = runTest {
+        val cancellation = CancellationException("cancelled")
+
+        val thrown = runCatching {
+            call<String> { throw cancellation }
+        }.exceptionOrNull()
+
+        assertThat(thrown)
+            .isInstanceOf(CancellationException::class.java)
+            .hasMessage(cancellation.message)
+        verify { errorLogger wasNot Called }
     }
 }

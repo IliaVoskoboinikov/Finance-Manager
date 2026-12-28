@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.Test
+import org.junit.Assert.assertThrows
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -71,22 +72,27 @@ class DefaultCategoriesTest {
     }
 
     @Test
-    fun `destructive migration from an older version seeds the reference set again`() = runTest {
+    fun `missing migration keeps the old database intact`() {
         val file = context.getDatabasePath(OLD_DATABASE_NAME)
         file.parentFile?.mkdirs()
-        // База предыдущей версии без миграции до текущей: Room сотрёт её деструктивным откатом
-        SQLiteDatabase.openOrCreateDatabase(file, null).use { it.version = OLD_VERSION }
-
-        // Тот же сборщик, что у рабочей базы: откат и повторный засев настраивает withAppDefaults
+        SQLiteDatabase.openOrCreateDatabase(file, null).use {
+            it.version = OLD_VERSION
+            it.execSQL("CREATE TABLE legacy (id INTEGER)")
+            it.execSQL("INSERT INTO legacy VALUES (1)")
+        }
         val db = Room.databaseBuilder(context, FinanceManagerDatabase::class.java, OLD_DATABASE_NAME)
             .withAppDefaults()
             .build()
-
-        val stored = db.categoryDao().getAll().first()
-        db.close()
-        context.deleteDatabase(OLD_DATABASE_NAME)
-
-        assertThat(stored).containsExactlyInAnyOrderElementsOf(DefaultCategories.all)
+        try {
+            assertThrows(IllegalStateException::class.java) { db.openHelper.writableDatabase }
+            SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READONLY).use {
+                assertThat(it.version).isEqualTo(OLD_VERSION)
+                it.rawQuery("SELECT id FROM legacy", null).use { rows -> assertThat(rows.count).isOne() }
+            }
+        } finally {
+            db.close()
+            context.deleteDatabase(OLD_DATABASE_NAME)
+        }
     }
 
     private companion object {

@@ -35,10 +35,10 @@
 
     <!-- Ключ утерян -->
     <string name="key_lost_title">Data is unavailable</string>
-    <string name="key_lost_message">The encryption key of the data on this device is gone — for example, after the screen lock was reset or the system was restored. The saved data can no longer be read.</string>
+    <string name="key_lost_message">This version cannot open the saved data. The file may be from an earlier preview, or its encryption key may be unavailable. Try again before deleting anything. Resetting permanently deletes local records.</string>
     <string name="key_lost_retry">Try again</string>
     <string name="key_lost_wipe">Erase data and start over</string>
-    <string name="key_lost_wipe_message">The unreadable data will be erased. Your data will be downloaded from the server again; changes that have not been sent yet will be lost.</string>
+    <string name="key_lost_wipe_message">This permanently deletes local records. Guest data and unsent changes cannot be restored. Only records already synced to the server may be available after sign-in.</string>
     <string name="key_lost_wipe_message_guest">The unreadable data will be erased. In guest mode it is stored only on this device and cannot be recovered.</string>
 
     <!-- Настройки безопасности -->

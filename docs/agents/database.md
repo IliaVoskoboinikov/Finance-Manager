@@ -62,9 +62,9 @@
 ## Migrations
 *   For production, schema changes REQUIRE a `Migration` plus a migration test
     (`MigrationTestHelper`); `exportSchema = true` is enabled for this.
-*   **Current pre-release state:** the DB uses `fallbackToDestructiveMigration`. This destructive
-    setup is acceptable only while there are no real users (offline-first, data re-syncs from the
-    server) and MUST be replaced with real migrations before release.
+*   Keep the exported JSON for every supported schema in `core/database/schemas`.
+    Schema 9 upgrades to 10 through Room AutoMigration. Never enable destructive fallback or
+    silently replace a pre-encryption file. Missing keys require explicit recovery.
 
 ## Seed data
 *   Reference data the app needs offline (the 24 categories) is seeded in code:
@@ -77,13 +77,9 @@
     encrypted database cannot be created from it.
 *   The production builder (SQLCipher) and test databases that stand in for it
     (`TestDatabaseFactory`, `VaultHarness`, `DefaultCategoriesTest`) go through `withAppDefaults()`
-    (`core:database` `db/DatabaseDefaults.kt`): the seed callback and the destructive fallback live
+    (`core:database` `db/DatabaseDefaults.kt`): the seed callback lives
     there. Plain in-memory databases for DAO and outbox tests are built without it — they rely on
     empty tables.
-*   Room calls `onDestructiveMigration` after dropping the tables but **before** creating them
-    again — writing there fails with `no such table`. The callback only sets a flag and seeds in
-    `onOpen`.
-
 ## Data Isolation
 *   Room `Entity` classes are internal to the data layer.
 *   Map Entities to Domain models in the Repository (`toDomain()` / `toEntity()`).
