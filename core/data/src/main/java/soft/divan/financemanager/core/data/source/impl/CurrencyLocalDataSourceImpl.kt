@@ -5,6 +5,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import soft.divan.financemanager.core.data.source.CurrencyLocalDataSource
 import soft.divan.financemanager.core.database.entity.CurrencyEntity
@@ -14,14 +15,18 @@ import javax.inject.Inject
 
 class CurrencyLocalDataSourceImpl @Inject constructor(
     private val dataStore: DataStore<Preferences>,
-    private val holder: DatabaseHolder
+    private val holder: DatabaseHolder,
+    private val isDemo: Boolean = false
 ) : CurrencyLocalDataSource {
 
     private val key = stringPreferencesKey("app_currency")
 
     override fun getSelectedCurrency(): Flow<CurrencySymbol> {
-        return dataStore.data.map { prefs ->
-            prefs[key]?.let { CurrencySymbol.getById(it) } ?: CurrencySymbol.RUB
+        val selected = dataStore.data.map { prefs -> prefs[key]?.let(CurrencySymbol::getById) }
+        if (!isDemo) return selected.map { it ?: CurrencySymbol.RUB }
+
+        return combine(selected, getAllCurrencies()) { saved, currencies ->
+            saved ?: currencies.singleOrNull()?.id?.let(CurrencySymbol::getById) ?: CurrencySymbol.RUB
         }
     }
 

@@ -34,9 +34,14 @@ object DataProviderModule {
     @Singleton
     fun provideCurrencyLocalDataSource(
         @CurrencyDataStore dataStore: DataStore<Preferences>,
-        holder: DatabaseHolder
+        holder: DatabaseHolder,
+        @ApplicationContext context: Context
     ): CurrencyLocalDataSource =
-        CurrencyLocalDataSourceImpl(dataStore, holder)
+        CurrencyLocalDataSourceImpl(
+            dataStore,
+            holder,
+            isDemo = context.packageName == "soft.divan.financemanager.demo"
+        )
 
     @Provides
     @Singleton

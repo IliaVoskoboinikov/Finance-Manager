@@ -54,7 +54,7 @@ internal class DemoSeed(private val clock: Clock) : RoomDatabase.Callback() {
         const val FACTOR = 17L
         const val RANGE = 70L
         val currencies = mapOf(
-            "RUB" to "d67bdffe-9f2d-45e4-809a-c566f537dfb7"
+            "USD" to "0fbe774f-42fd-4814-b3c2-6ea659b4e595"
         )
         const val INSERT_ACCOUNT =
             "INSERT INTO account (localId, name, balance, currencyId, " +

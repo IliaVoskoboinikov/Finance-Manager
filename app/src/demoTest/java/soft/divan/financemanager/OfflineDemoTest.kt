@@ -28,8 +28,11 @@ class OfflineDemoTest {
             activity.checkSelfPermission(Manifest.permission.INTERNET)
         )
         awaitText(activity.getString(AuthResources.string.demo_start)).performClick()
+        compose.waitUntil(timeoutMillis = 30_000) {
+            compose.onAllNodesWithText("53 $").fetchSemanticsNodes().size == 2
+        }
         awaitText(activity.getString(R.string.account)).performClick()
-        awaitText("Demo · RUB").assertIsDisplayed()
+        awaitText("Demo · USD").assertIsDisplayed()
         assertTrue(FirebaseApp.getApps(activity).isEmpty())
     }
 

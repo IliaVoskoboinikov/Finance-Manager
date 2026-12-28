@@ -43,7 +43,7 @@ class DemoSeedTest {
                 assertThat(count("account")).isEqualTo(if (demo) 1 else 0)
                 assertThat(count("currency")).isEqualTo(if (demo) 1 else 0)
                 assertThat(count("transactions")).isEqualTo(if (demo) 90 else 0)
-                assertThat(count("currency WHERE name != 'RUB'")).isZero()
+                assertThat(count("currency WHERE name != 'USD'")).isZero()
                 assertThat(count("account WHERE balance + 0 != 5700")).isZero()
                 assertThat(count("categories")).isEqualTo(24)
                 assertThat(count("outbox")).isZero()
