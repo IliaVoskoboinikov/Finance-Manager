@@ -6,11 +6,13 @@ import java.time.Instant
  * Сколько ещё можно ошибиться с PIN.
  *
  * @property attemptsLeft Ошибок до стирания данных; `null` — стирание не предусмотрено.
- * @property lockedUntil До какого момента ввод запрещён; `null` — вводить можно.
+ * @property lockedUntil Конец паузы L2 по системному времени.
+ * @property lockedUntilElapsed Конец паузы L0/L1 по монотонным часам в миллисекундах.
  */
 data class PinLockStatus(
     val attemptsLeft: Int? = null,
-    val lockedUntil: Instant? = null
+    val lockedUntil: Instant? = null,
+    val lockedUntilElapsed: Long? = null
 ) {
     /** Следующая ошибка сотрёт данные. */
     val isLastAttempt: Boolean get() = attemptsLeft == 1
@@ -30,7 +32,7 @@ sealed interface PinCheckResult {
     /** PIN неверный. */
     data class Wrong(val status: PinLockStatus) : PinCheckResult
 
-    /** Ввод запрещён до [PinLockStatus.lockedUntil]; PIN не проверялся. */
+    /** Ввод запрещён до окончания паузы; PIN не проверялся. */
     data class LockedOut(val status: PinLockStatus) : PinCheckResult
 
     /** Не удалось сохранить или сбросить попытки UI-замка. */

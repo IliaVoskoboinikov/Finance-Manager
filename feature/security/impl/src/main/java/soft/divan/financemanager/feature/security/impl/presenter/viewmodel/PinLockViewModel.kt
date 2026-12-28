@@ -84,7 +84,6 @@ class PinLockViewModel @Inject constructor(
         _uiState.update { it.copy(inProgress = true) }
         viewModelScope.launch {
             val result = unlockWithPin(pin)
-            _uiState.update { it.copy(inProgress = false) }
             when (result) {
                 PinCheckResult.Correct -> _events.send(PinLockEvent.Unlocked)
 
@@ -97,19 +96,20 @@ class PinLockViewModel @Inject constructor(
 
                 is PinCheckResult.LockedOut -> showStatus(result.status, PinLockError.LockedOut)
 
-                PinCheckResult.StorageError -> _uiState.update {
-                    it.copy(error = PinLockError.StorageError)
-                }
+                PinCheckResult.StorageError -> showStatus(getPinLockStatus(), PinLockError.StorageError)
 
                 // Экран восстановления покажет хост: состояние данных уже KeyLost
                 PinCheckResult.KeyLost -> Unit
             }
+            _uiState.update { it.copy(inProgress = false) }
         }
     }
 
     /** Пауза закончилась — ввод снова доступен. */
     fun onLockoutExpired() {
-        _uiState.update { it.copy(status = it.status.copy(lockedUntil = null), error = null) }
+        _uiState.update {
+            it.copy(status = it.status.copy(lockedUntil = null, lockedUntilElapsed = null), error = null)
+        }
     }
 
     /** Нажата кнопка биометрии или экран открылся — готовим системный запрос. */
@@ -152,8 +152,12 @@ class PinLockViewModel @Inject constructor(
 
                 else -> null
             }
-            _uiState.update { it.copy(inProgress = false, error = error) }
-            if (error == null) _events.send(PinLockEvent.Unlocked)
+            if (error == PinLockError.StorageError) {
+                showStatus(getPinLockStatus(), error)
+            } else {
+                _uiState.update { it.copy(inProgress = false, error = error) }
+                if (error == null) _events.send(PinLockEvent.Unlocked)
+            }
         }
     }
 
@@ -184,7 +188,8 @@ class PinLockViewModel @Inject constructor(
         }
     }
 
+    // При StorageError перечитываем статус: commit() может обновить память даже при сбое записи.
     private fun showStatus(status: PinLockStatus, error: PinLockError) {
-        _uiState.update { it.copy(status = status, error = error) }
+        _uiState.update { it.copy(status = status, error = error, inProgress = false) }
     }
 }

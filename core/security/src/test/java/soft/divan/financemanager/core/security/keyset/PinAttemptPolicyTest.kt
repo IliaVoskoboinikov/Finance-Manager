@@ -28,6 +28,19 @@ class PinAttemptPolicyTest {
     }
 
     @Test
+    fun `ui deadline stays on elapsed time and accounts for reboot`() {
+        val attempts = policy.afterFailure(PinAttempts(failures = 4))
+        val deadline = elapsed.plusSeconds(30).toMillis()
+        now = now.minusSeconds(3_600)
+        assertThat(policy.lockedUntilElapsed(attempts)).isEqualTo(deadline)
+
+        elapsed = Duration.ofSeconds(10)
+        assertThat(policy.lockedUntilElapsed(attempts)).isEqualTo(30_000L)
+        elapsed = Duration.ofSeconds(30)
+        assertThat(policy.lockedUntilElapsed(attempts)).isNull()
+    }
+
+    @Test
     fun `first four failures carry no lockout`() {
         var attempts = PinAttempts()
         repeat(PinAttemptPolicy.FREE_FAILURES) {

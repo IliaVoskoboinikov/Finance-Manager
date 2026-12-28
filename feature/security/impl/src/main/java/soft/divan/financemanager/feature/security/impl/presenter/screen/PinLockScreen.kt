@@ -1,5 +1,6 @@
 package soft.divan.financemanager.feature.security.impl.presenter.screen
 
+import android.os.SystemClock
 import android.widget.Toast
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
@@ -23,6 +24,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
 import soft.divan.financemanager.feature.security.impl.R
+import soft.divan.financemanager.feature.security.impl.domain.model.PinLockStatus
 import soft.divan.financemanager.feature.security.impl.presenter.model.PinLockEvent
 import soft.divan.financemanager.feature.security.impl.presenter.model.PinLockMessage
 import soft.divan.financemanager.feature.security.impl.presenter.model.PinLockUiState
@@ -84,7 +86,7 @@ fun PinLockScreen(
     PinLockContent(
         uiState = uiState,
         lockoutSecondsLeft = rememberLockoutSecondsLeft(
-            lockedUntil = uiState.status.lockedUntil,
+            status = uiState.status,
             onExpire = viewModel::onLockoutExpired
         ),
         showBiometricButton = showBiometric,
@@ -201,7 +203,15 @@ private fun pinLockMessage(uiState: PinLockUiState, lockoutSecondsLeft: Long): S
 
         PinLockMessage.BiometricInvalidated -> stringResource(R.string.biometric_invalidated)
 
-        PinLockMessage.StorageError -> stringResource(R.string.pin_storage_error)
+        is PinLockMessage.StorageError -> {
+            val error = stringResource(R.string.pin_storage_error)
+            if (message.secondsLeft > 0) {
+                val pause = stringResource(R.string.pin_locked_out, formatCountdown(message.secondsLeft))
+                "$error\n$pause"
+            } else {
+                error
+            }
+        }
 
         is PinLockMessage.WrongPin -> when (val left = message.attemptsLeft) {
             null -> stringResource(R.string.wrong_pin)
@@ -212,23 +222,31 @@ private fun pinLockMessage(uiState: PinLockUiState, lockoutSecondsLeft: Long): S
 
 /** Секунды до конца паузы; тикает раз в секунду и сообщает об окончании. */
 @Composable
-private fun rememberLockoutSecondsLeft(lockedUntil: Instant?, onExpire: () -> Unit): Long {
+private fun rememberLockoutSecondsLeft(status: PinLockStatus, onExpire: () -> Unit): Long {
     val currentOnExpire by rememberUpdatedState(onExpire)
-    val secondsLeft by produceState(initialValue = secondsUntil(lockedUntil), lockedUntil) {
-        while (lockedUntil != null) {
-            value = secondsUntil(lockedUntil)
+    val secondsLeft by produceState(initialValue = secondsUntil(status), status) {
+        value = secondsUntil(status)
+        while (status.lockedUntil != null || status.lockedUntilElapsed != null) {
             if (value <= 0) {
                 currentOnExpire()
                 break
             }
             delay(SECOND_MS)
+            value = secondsUntil(status)
         }
     }
     return secondsLeft
 }
 
-private fun secondsUntil(moment: Instant?): Long =
-    moment?.let { Duration.between(Instant.now(), it).toMillis().plus(SECOND_MS - 1) / SECOND_MS } ?: 0
+private fun secondsUntil(status: PinLockStatus): Long =
+    secondsUntil(status, SystemClock.elapsedRealtime(), Instant.now())
+
+internal fun secondsUntil(status: PinLockStatus, elapsed: Long, now: Instant): Long {
+    val millis = status.lockedUntilElapsed?.minus(elapsed)
+        ?: status.lockedUntil?.let { Duration.between(now, it).toMillis() }
+        ?: 0L
+    return (millis.coerceAtLeast(0) + SECOND_MS - 1) / SECOND_MS
+}
 
 private fun formatCountdown(seconds: Long): String =
     String.format(Locale.ROOT, "%d:%02d", seconds / SECONDS_IN_MINUTE, seconds % SECONDS_IN_MINUTE)

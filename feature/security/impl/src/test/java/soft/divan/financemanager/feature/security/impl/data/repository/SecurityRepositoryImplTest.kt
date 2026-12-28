@@ -115,7 +115,7 @@ class SecurityRepositoryImplTest {
         }
         val pauses = PinAttemptPolicy.LOCKOUTS + PinAttemptPolicy.LOCKOUTS.last()
         pauses.forEach { pause ->
-            val status = PinLockStatus(lockedUntil = now + pause)
+            val status = PinLockStatus(lockedUntilElapsed = elapsed + pause.toMillis())
             assertThat(repository.unlockUiWithPin(WRONG)).isEqualTo(PinCheckResult.Wrong(status))
             val reopened = SecurityRepositoryImpl(dataSource, policy)
             assertThat(reopened.uiPinLockStatus()).isEqualTo(status)

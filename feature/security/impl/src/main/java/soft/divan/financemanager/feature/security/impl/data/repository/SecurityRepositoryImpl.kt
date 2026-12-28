@@ -29,7 +29,7 @@ class SecurityRepositoryImpl @Inject constructor(
     override fun unlockUiWithPin(pin: String): PinCheckResult {
         val attempts = securityLocalDataSource.readPinAttempts()
         val status = status(attempts)
-        if (status.lockedUntil != null) return PinCheckResult.LockedOut(status)
+        if (status.lockedUntilElapsed != null) return PinCheckResult.LockedOut(status)
 
         // На L0/L1 максимальная пауза повторяется, стирание данных не предусмотрено.
         val capped = attempts.copy(
@@ -51,7 +51,8 @@ class SecurityRepositoryImpl @Inject constructor(
     @Synchronized
     override fun resetUiPinAttempts(): Boolean = securityLocalDataSource.writePinAttempts(PinAttempts())
 
-    private fun status(attempts: PinAttempts) = PinLockStatus(lockedUntil = policy.lockedUntil(attempts))
+    private fun status(attempts: PinAttempts) =
+        PinLockStatus(lockedUntilElapsed = policy.lockedUntilElapsed(attempts))
 
     override fun isPinSet(): Boolean {
         return securityLocalDataSource.isPinSet()

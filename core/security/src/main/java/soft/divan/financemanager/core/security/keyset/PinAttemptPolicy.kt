@@ -14,7 +14,7 @@ import javax.inject.Inject
  * ### Перевод часов
  * Пауза отсчитывается по [MonotonicClock], а не по часам системы, поэтому её не сокращает и не
  * продлевает перевод часов ни назад, ни вперёд. Часы системы ([clock]) нужны только, чтобы
- * сообщить экрану момент окончания паузы.
+ * сообщить экрану L2 момент окончания паузы. UI-замок L0/L1 использует [lockedUntilElapsed].
  *
  * Перезагрузка сбрасывает монотонные часы в ноль. Ошибка тогда была до загрузки, и с неё прошло
  * не меньше, чем с загрузки, — засчитывается только это время. Поэтому перезагрузка паузу не
@@ -27,12 +27,17 @@ class PinAttemptPolicy @Inject constructor(
 
     /** Момент, до которого ввод запрещён, или `null`, если вводить можно. */
     fun lockedUntil(attempts: PinAttempts): Instant? =
-        remaining(attempts)?.let { clock.instant() + it }
+        remaining(attempts, monotonic.elapsedMillis())?.let { clock.instant() + it }
+
+    /** Конец паузы UI-замка в миллисекундах с загрузки устройства, включая сон. */
+    fun lockedUntilElapsed(attempts: PinAttempts): Long? {
+        val now = monotonic.elapsedMillis()
+        return remaining(attempts, now)?.let { now + it.toMillis() }
+    }
 
     /** Сколько ещё длится пауза; `null` — паузы нет или она закончилась. */
-    private fun remaining(attempts: PinAttempts): Duration? {
+    private fun remaining(attempts: PinAttempts, now: Long): Duration? {
         if (attempts.lockoutMillis <= 0L) return null
-        val now = monotonic.elapsedMillis()
         val rebooted = now < attempts.lockoutStartedAtElapsed
         val served = if (rebooted) now else now - attempts.lockoutStartedAtElapsed
         val left = attempts.lockoutMillis - served
