@@ -250,6 +250,27 @@ class AccountViewModelTest {
         }
 
     @Test
+    fun `currency edit requires seeing the latest balance before saving`() = runTest {
+        coEvery { getAccountByIdUseCase("local-1") } returns DomainResult.Success(domainAccount)
+        coEvery { updateAccountUseCase(any()) } returns DomainResult.Success(Unit)
+        val vm = editModeViewModel()
+        vm.updateCurrency(CurrencySymbol.EUR.id)
+        val synced = domainAccount.copy(balance = BigDecimal("150.00"))
+        coEvery { getAccountByIdUseCase("local-1") } returns DomainResult.Success(synced)
+
+        vm.createAccount()
+        coVerify(exactly = 0) { updateAccountUseCase(any()) }
+        assertThat(successState(vm).account.balance).isEqualTo("150")
+        assertThat(successState(vm).account.currencyId).isEqualTo(CurrencySymbol.EUR.id)
+        vm.createAccount()
+        coVerify(exactly = 1) {
+            updateAccountUseCase(
+                match { it.balance == synced.balance && it.currencyId == CurrencySymbol.EUR.id }
+            )
+        }
+    }
+
+    @Test
     fun `a balance edit cannot be saved in a currency changed by sync`() = runTest {
         coEvery { getAccountByIdUseCase("local-1") } returns DomainResult.Success(domainAccount)
         coEvery { updateAccountUseCase(any()) } returns DomainResult.Success(Unit)

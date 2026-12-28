@@ -353,6 +353,48 @@ class TransactionViewModelDraftTest : TransactionViewModelTestFixture() {
     }
 
     @Test
+    fun `restored account selection preserves the currency of the unchanged amount`() = runTest {
+        val selected = account.copy(id = "a2")
+        every { getAccountsUseCase() } returns flowOf(DomainResult.Success(listOf(account, selected)))
+        coEvery { getTransactionUseCase("t1") } returns DomainResult.Success(domainTransaction)
+        val handle = SavedStateHandle()
+        val original = editModeViewModel(handle = handle)
+        original.updateAccount(success(original).accounts.last())
+        val changed = selected.copy(currencyId = CurrencySymbol.EUR.id)
+        every { getAccountsUseCase() } returns flowOf(DomainResult.Success(listOf(account, changed)))
+        coEvery { getAccountByIdUseCase(changed.id) } returns DomainResult.Success(changed)
+        coEvery { updateUseCase(any()) } returns DomainResult.Success(Unit)
+
+        val restored = editModeViewModel(handle = restoredHandle(handle))
+        restored.save()
+        coVerify(exactly = 0) { updateUseCase(any()) }
+        assertThat(success(restored).currencyChangeFrom).isEqualTo(selected.currencyId)
+        restored.confirmCurrencyChange(changed.currencyId)
+        restored.save()
+        coVerify(exactly = 1) { updateUseCase(match { it.currencyId == changed.currencyId }) }
+    }
+
+    @Test
+    fun `moving a transaction requires seeing its latest amount before saving`() = runTest {
+        val selected = account.copy(id = "a2")
+        every { getAccountsUseCase() } returns flowOf(DomainResult.Success(listOf(account, selected)))
+        coEvery { getAccountByIdUseCase(selected.id) } returns DomainResult.Success(selected)
+        coEvery { getTransactionUseCase("t1") } returns DomainResult.Success(domainTransaction)
+        coEvery { updateUseCase(any()) } returns DomainResult.Success(Unit)
+        val vm = editModeViewModel()
+        vm.updateAccount(success(vm).accounts.last())
+        coEvery { getTransactionUseCase("t1") } returns
+            DomainResult.Success(domainTransaction.copy(amount = BigDecimal("40.00")))
+
+        vm.save()
+        coVerify(exactly = 0) { updateUseCase(any()) }
+        assertThat(success(vm).transaction.amount).isEqualTo("40")
+        assertThat(success(vm).transaction.accountId).isEqualTo(selected.id)
+        vm.save()
+        coVerify(exactly = 1) { updateUseCase(match { it.amount == BigDecimal("40.00") }) }
+    }
+
+    @Test
     fun `account selection keeps its currency even if sync moves the transaction`() = runTest {
         val selected = account.copy(id = "a2")
         coEvery { getAccountByIdUseCase(selected.id) } returns DomainResult.Success(selected)
@@ -385,6 +427,8 @@ class TransactionViewModelDraftTest : TransactionViewModelTestFixture() {
             val handle = SavedStateHandle()
             val original = editModeViewModel(handle = handle)
             original.updateAccount(success(original).accounts.last())
+            assertThat(success(original).currencyChangeFrom).isEqualTo(account.currencyId)
+            original.confirmCurrencyChange(selected.currencyId)
             original.onAmountInputChanged("25.")
             val updatedAccount = selected.copy(currencyId = CurrencySymbol.EUR.id)
             every { getAccountsUseCase() } returns
@@ -423,6 +467,7 @@ class TransactionViewModelDraftTest : TransactionViewModelTestFixture() {
         coEvery { updateUseCase(any()) } returns DomainResult.Success(Unit)
         val vm = editModeViewModel()
         vm.updateAccount(success(vm).accounts.last())
+        vm.confirmCurrencyChange(selected.currencyId)
         vm.onAmountInputChanged("25.")
         val updatedAccount = selected.copy(currencyId = CurrencySymbol.EUR.id)
         every { getAccountsUseCase() } returns

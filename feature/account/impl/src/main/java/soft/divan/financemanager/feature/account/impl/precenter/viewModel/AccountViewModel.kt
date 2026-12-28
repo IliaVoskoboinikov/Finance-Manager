@@ -75,7 +75,7 @@ class AccountViewModel @AssistedInject constructor(
     private var storedAccount: AccountUi? = null
     private var restoredEdits: FormDraft.Account? = null
     private var moneyCurrencyId: String? = null
-    private var pendingCurrencyId: String? = null
+    private var pendingAccount: AccountUi? = null
     private var hasTransactions: Boolean = false
     private val draftId = savedStateHandle.get<String>(DRAFT_ID_KEY)
         ?: UUID.randomUUID().toString().also { savedStateHandle[DRAFT_ID_KEY] = it }
@@ -295,13 +295,20 @@ class AccountViewModel @AssistedInject constructor(
                 },
                 onFailure = {
                     hapticsManager.perform(HapticType.ERROR)
-                    val currencyId = pendingCurrencyId
-                    if (currencyId != null) {
-                        pendingCurrencyId = null
-                        storedAccount = storedAccount?.copy(currencyId = currencyId)
-                        account = current.copy(currencyId = currencyId)
+                    val latest = pendingAccount
+                    if (latest != null) {
+                        pendingAccount = null
+                        val edits = current.toDraft(storedAccount, restoredEdits, moneyCurrencyId)
+                        storedAccount = latest
+                        restoredEdits = edits
+                        account = latest.copy(
+                            name = edits.name ?: latest.name,
+                            balance = edits.balance ?: latest.balance,
+                            currencyId = edits.currencyId ?: latest.currencyId
+                        )
                         publishSuccess()
                         persistDraft()
+                        events.send(AccountEvent.ShowError(R.string.error_account_changed))
                     } else {
                         publishSuccess()
                         events.send(AccountEvent.ShowError(R.string.error_save))
@@ -317,16 +324,21 @@ class AccountViewModel @AssistedInject constructor(
         updatedAt: Instant
     ): DomainResult<Unit> = getAccountByIdUseCase(id).fold(
         onSuccess = { stored ->
-            val currencyChanged = stored.currencyId != account?.currencyId
-            if (edits.balance != null && edits.currencyId == null && currencyChanged) {
-                pendingCurrencyId = stored.currencyId
+            val current = requireNotNull(account)
+            val balance = edits.balance?.toBigDecimal() ?: stored.balance
+            val currencyId = edits.currencyId ?: stored.currencyId
+            val moneyEdited = edits.balance != null || edits.currencyId != null
+            val sameMoney = balance.compareTo(current.balance.toBigDecimal()) == 0 &&
+                currencyId == current.currencyId
+            if (moneyEdited && !sameMoney) {
+                pendingAccount = stored.toUi()
                 return@fold DomainResult.Failure(DomainError.OperationNotAllowed)
             }
             updateAccountUseCase(
                 stored.copy(
                     name = edits.name ?: stored.name,
-                    balance = edits.balance?.toBigDecimal() ?: stored.balance,
-                    currencyId = edits.currencyId ?: stored.currencyId,
+                    balance = balance,
+                    currencyId = currencyId,
                     updatedAt = updatedAt
                 )
             )

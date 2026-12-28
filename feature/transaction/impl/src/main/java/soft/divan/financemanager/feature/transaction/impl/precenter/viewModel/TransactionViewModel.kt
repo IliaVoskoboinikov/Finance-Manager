@@ -405,7 +405,9 @@ class TransactionViewModel @AssistedInject constructor(
             } else {
                 merged
             }
+            val amountChanged = updated.amount.compareTo(current.amount.toBigDecimal()) != 0
             when {
+                edits.hasAccountSelection && amountChanged -> rejectReferenceConflict(edits)
                 !matchesFormReferences(updated, current) -> rejectReferenceConflict(edits)
                 edits.usesAccountCurrency -> saveWithCurrentCurrency(updated, edits)
                 else -> updateTransactionAndUpdateAccountUseCase(updated)
@@ -518,7 +520,7 @@ class TransactionViewModel @AssistedInject constructor(
 
         if (canWrite() && newAmount != current) {
             moneyCurrencyId = if (newAmount == storedFields?.amount) {
-                null
+                if (accountSelected) storedFields?.currencyId else null
             } else {
                 moneyCurrencyId ?: transaction.currencyId
             }
@@ -532,6 +534,9 @@ class TransactionViewModel @AssistedInject constructor(
 
     fun updateAccount(account: AccountUi) {
         if (!canWrite()) return
+        if (mode is TransactionMode.Edit && moneyCurrencyId == null) {
+            moneyCurrencyId = storedFields?.currencyId
+        }
         accountSelected = true
         updateDraft(force = true) { it.copy(accountId = account.id, currencyId = account.currencyId) }
     }
@@ -595,7 +600,7 @@ class TransactionViewModel @AssistedInject constructor(
         val includeAccount = accountSelected || mode is TransactionMode.Create
         val draft = toDraft(storedFields, restoredEdits, includeAccount)
         return draft.copy(
-            moneyCurrencyId = moneyCurrencyId.takeIf { draft.amount != null },
+            moneyCurrencyId = moneyCurrencyId,
             date = dateEdit,
             time = timeEdit
         )
@@ -666,7 +671,7 @@ private val FormDraft.Transaction.usesAccountCurrency: Boolean
     get() = hasAccountSelection || amount != null
 
 private fun FormDraft.Transaction.inputCurrency(): String? =
-    amount?.let { moneyCurrencyId.orEmpty() }
+    moneyCurrencyId ?: amount?.let { "" } ?: currencyId.takeIf { hasAccountSelection }
 
 private fun FormDraft.Transaction.applyDateTime(stored: Instant): Instant =
     applyDateTime(stored, date, time)

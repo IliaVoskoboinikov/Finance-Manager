@@ -17,4 +17,5 @@
     <string name="archive_account_title">Заархивировать счёт?</string>
     <string name="archive_account_message">На счёте есть операции, поэтому он будет заархивирован: скрыт из списков, но операции сохранятся в истории.</string>
     <string name="archive">В архив</string>
+    <string name="error_account_changed">Счёт обновился. Проверьте баланс и валюту перед повторным сохранением.</string>
 </resources>

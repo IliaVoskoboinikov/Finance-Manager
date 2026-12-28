@@ -17,4 +17,5 @@
     <string name="archive_account_title">Archive account?</string>
     <string name="archive_account_message">The account has transactions, so it will be archived: hidden from lists, but its transactions stay in history.</string>
     <string name="archive">Archive</string>
+    <string name="error_account_changed">Account updated. Check the balance and currency before saving again.</string>
 </resources>
