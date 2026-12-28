@@ -160,13 +160,15 @@ class GetTransactionsByPeriodUseCaseImpl @Inject constructor(
             if (failure != null) {
                 failure as DomainResult.Failure
             } else {
-                DomainResult.Success(
-                    Triple(
-                        filterAndSortTransactions(results, categoriesMap, isIncome),
-                        currency,
-                        categories
-                    )
-                )
+                val transactions = filterAndSortTransactions(results, categoriesMap, isIncome)
+                val currencyId = transactions.firstOrNull()?.currencyId
+                val singleCurrency = transactions.all { it.currencyId == currencyId }
+                val periodCurrency = if (currencyId != null && singleCurrency) {
+                    CurrencySymbol.getById(currencyId) ?: currency
+                } else {
+                    currency
+                }
+                DomainResult.Success(Triple(transactions, periodCurrency, categories))
             }
         }
     }

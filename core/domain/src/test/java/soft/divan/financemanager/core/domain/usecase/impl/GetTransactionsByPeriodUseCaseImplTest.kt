@@ -162,6 +162,22 @@ class GetTransactionsByPeriodUseCaseImplTest {
     }
 
     @Test
+    fun `uses currency of filtered operations for a single currency period`() = runTest {
+        stubBase(accounts = DomainResult.Success(listOf(account("1"))))
+        val date = Instant.parse("2024-01-15T10:00:00Z")
+        val expense = transaction("t1", "1", expenseCategory.id, date)
+            .copy(currencyId = CurrencySymbol.USD.id)
+        val income = transaction("t2", "1", incomeCategory.id, date)
+            .copy(currencyId = CurrencySymbol.RUB.id)
+        every {
+            transactionRepository.getByAccountAndPeriod("1", period.startDate, period.endDate)
+        } returns flowOf(DomainResult.Success(listOf(expense, income)))
+
+        val result = useCase(isIncome = false, period = period).first() as DomainResult.Success
+        assertThat(result.data.second).isEqualTo(CurrencySymbol.USD)
+    }
+
+    @Test
     fun `filters income transactions only`() = runTest {
         stubBase(accounts = DomainResult.Success(listOf(account("1"))))
 

@@ -52,21 +52,6 @@ class CurrencyLocalDataSourceImplTest {
     }
 
     @Test
-    fun `demo uses the single currency of the existing database`() = runTest {
-        val demo = CurrencyLocalDataSourceImpl(
-            dataStore,
-            OpenDatabaseHolder(mockDatabase(currencyDao = dao)),
-            isDemo = true
-        )
-        every { dataStore.data } returns flowOf(emptyPreferences())
-        for (currency in listOf(CurrencySymbol.USD, CurrencySymbol.RUB)) {
-            val entity = CurrencyEntity(currency.id, currency.code)
-            every { dao.getAllCurrencies() } returns flowOf(listOf(entity))
-            assertThat(demo.getSelectedCurrency().first()).isEqualTo(currency)
-        }
-    }
-
-    @Test
     fun `updateSelectedCurrency stores currency id`() = runTest {
         val transform = slot<suspend (Preferences) -> Preferences>()
         coEvery { dataStore.updateData(capture(transform)) } coAnswers {

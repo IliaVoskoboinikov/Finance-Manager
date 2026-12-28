@@ -2,7 +2,6 @@ package soft.divan.financemanager.core.data.di
 
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
-import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -46,9 +45,7 @@ class CoreDataDiModulesTest {
         val dataStore = mockk<DataStore<Preferences>>()
         val holder = mockk<DatabaseHolder>()
 
-        val context = mockk<android.content.Context>()
-        every { context.packageName } returns "app"
-        val source = DataProviderModule.provideCurrencyLocalDataSource(dataStore, holder, context)
+        val source = DataProviderModule.provideCurrencyLocalDataSource(dataStore, holder)
 
         assertThat(source).isInstanceOf(CurrencyLocalDataSourceImpl::class.java)
     }
