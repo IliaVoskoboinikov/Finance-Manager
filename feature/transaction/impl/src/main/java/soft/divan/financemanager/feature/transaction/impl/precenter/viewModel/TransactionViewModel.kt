@@ -405,9 +405,10 @@ class TransactionViewModel @AssistedInject constructor(
             } else {
                 merged
             }
-            val amountChanged = updated.amount.compareTo(current.amount.toBigDecimal()) != 0
+            val baselineAmount = requireNotNull(storedFields?.amount)
+            val amountChangedBySync = stored.amount.compareTo(baselineAmount.toBigDecimal()) != 0
             when {
-                edits.hasAccountSelection && amountChanged -> rejectReferenceConflict(edits)
+                edits.hasAccountSelection && amountChangedBySync -> rejectReferenceConflict(edits)
                 !matchesFormReferences(updated, current) -> rejectReferenceConflict(edits)
                 edits.usesAccountCurrency -> saveWithCurrentCurrency(updated, edits)
                 else -> updateTransactionAndUpdateAccountUseCase(updated)
@@ -671,7 +672,7 @@ private val FormDraft.Transaction.usesAccountCurrency: Boolean
     get() = hasAccountSelection || amount != null
 
 private fun FormDraft.Transaction.inputCurrency(): String? =
-    moneyCurrencyId ?: amount?.let { "" } ?: currencyId.takeIf { hasAccountSelection }
+    moneyCurrencyId ?: "".takeIf { usesAccountCurrency }
 
 private fun FormDraft.Transaction.applyDateTime(stored: Instant): Instant =
     applyDateTime(stored, date, time)

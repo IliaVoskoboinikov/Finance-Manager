@@ -250,6 +250,35 @@ class AccountViewModelTest {
         }
 
     @Test
+    fun `balance edit requires a second save after sync changes the balance`() = runTest {
+        coEvery { getAccountByIdUseCase("local-1") } returns DomainResult.Success(domainAccount)
+        coEvery { updateAccountUseCase(any()) } returns DomainResult.Success(Unit)
+        val vm = editModeViewModel()
+        vm.onBalanceInputChanged("120")
+        val synced = domainAccount.copy(balance = BigDecimal("150"))
+        coEvery { getAccountByIdUseCase("local-1") } returns DomainResult.Success(synced)
+
+        vm.createAccount()
+        coVerify(exactly = 0) { updateAccountUseCase(any()) }
+        assertThat(successState(vm).account.balance).isEqualTo("120")
+        vm.createAccount()
+        coVerify(exactly = 1) { updateAccountUseCase(match { it.balance == BigDecimal("120") }) }
+    }
+
+    @Test
+    fun `balance edit accepts a scale change in the stored balance`() = runTest {
+        coEvery { getAccountByIdUseCase("local-1") } returns DomainResult.Success(domainAccount)
+        coEvery { updateAccountUseCase(any()) } returns DomainResult.Success(Unit)
+        val vm = editModeViewModel()
+        vm.onBalanceInputChanged("120")
+        val synced = domainAccount.copy(balance = BigDecimal("100.500"))
+        coEvery { getAccountByIdUseCase("local-1") } returns DomainResult.Success(synced)
+
+        vm.createAccount()
+        coVerify(exactly = 1) { updateAccountUseCase(match { it.balance == BigDecimal("120") }) }
+    }
+
+    @Test
     fun `currency edit requires seeing the latest balance before saving`() = runTest {
         coEvery { getAccountByIdUseCase("local-1") } returns DomainResult.Success(domainAccount)
         coEvery { updateAccountUseCase(any()) } returns DomainResult.Success(Unit)

@@ -13,6 +13,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
+import org.assertj.core.api.Assertions.assertThat
 import org.junit.After
 import org.junit.Before
 import soft.divan.financemanager.core.domain.model.Account
@@ -115,6 +116,12 @@ abstract class TransactionViewModelTestFixture {
     @After
     fun tearDown() {
         Dispatchers.resetMain()
+    }
+
+    protected fun restoredHandle(handle: SavedStateHandle): SavedStateHandle {
+        val key = TransactionViewModel.DRAFT_ID_KEY
+        assertThat(handle.keys()).containsExactly(key)
+        return SavedStateHandle(mapOf(key to handle.get<String>(key)))
     }
 
     protected fun createModeViewModel(handle: SavedStateHandle = SavedStateHandle()) =

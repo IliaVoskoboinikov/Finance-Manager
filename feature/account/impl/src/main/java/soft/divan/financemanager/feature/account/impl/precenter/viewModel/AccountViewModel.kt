@@ -324,13 +324,13 @@ class AccountViewModel @AssistedInject constructor(
         updatedAt: Instant
     ): DomainResult<Unit> = getAccountByIdUseCase(id).fold(
         onSuccess = { stored ->
-            val current = requireNotNull(account)
+            val baseline = requireNotNull(storedAccount)
             val balance = edits.balance?.toBigDecimal() ?: stored.balance
             val currencyId = edits.currencyId ?: stored.currencyId
             val moneyEdited = edits.balance != null || edits.currencyId != null
-            val sameMoney = balance.compareTo(current.balance.toBigDecimal()) == 0 &&
-                currencyId == current.currencyId
-            if (moneyEdited && !sameMoney) {
+            val moneyChangedBySync = stored.balance.compareTo(baseline.balance.toBigDecimal()) != 0 ||
+                stored.currencyId != baseline.currencyId
+            if (moneyEdited && moneyChangedBySync) {
                 pendingAccount = stored.toUi()
                 return@fold DomainResult.Failure(DomainError.OperationNotAllowed)
             }
