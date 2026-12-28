@@ -20,7 +20,8 @@ fun Project.getSecret(name: String): String {
     return secret
 }
 
-val apiToken: String = project.getSecret("API_TOKEN")
+val offlineDemo = providers.gradleProperty("offlineDemo").orNull == "true"
+val apiToken = if (offlineDemo) "" else project.getSecret("API_TOKEN")
 
 android {
     defaultConfig {

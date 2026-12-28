@@ -22,13 +22,13 @@ fun Project.getSecret(name: String): String {
     return secret
 }
 
+val offlineDemo = providers.gradleProperty("offlineDemo").orNull == "true"
+
 // client_id приложения в Яндекс OAuth. Задаётся только через local.properties / CI-секрет
 // YANDEX_CLIENT_ID (в репозиторий не коммитится — как API_TOKEN). Значение публично по
 // природе OAuth (SDK кладёт его в meta-data манифеста, оно видно в схеме редиректа
 // yx<client_id>), но в исходниках его не держим, чтобы не смешивать с конфигом сборки.
-val yandexClientId: String = getSecret("YANDEX_CLIENT_ID")
-
-val offlineDemo = providers.gradleProperty("offlineDemo").orNull == "true"
+val yandexClientId = if (offlineDemo) "" else getSecret("YANDEX_CLIENT_ID")
 
 androidComponents {
     beforeVariants(selector().withBuildType("release")) { variant ->
@@ -51,9 +51,21 @@ android {
         sourceSets.getByName("androidTest").java.srcDir("src/demoTest/java")
         buildTypes.getByName("debug") {
             applicationIdSuffix = ".demo"
-            manifestPlaceholders["YANDEX_CLIENT_ID"] = ""
         }
         sourceSets.getByName("debug") {
+            manifest.srcFile("src/demo/AndroidManifest.xml")
+            res.srcDir("src/demo/res")
+        }
+        // Локальная QA-сборка. Публичный release для offlineDemo остаётся отключён.
+        buildTypes.create("beta") {
+            initWith(buildTypes.getByName("release"))
+            matchingFallbacks += "release"
+            signingConfig = signingConfigs.getByName("debug")
+            applicationIdSuffix = ".demo"
+            isDebuggable = false
+            manifestPlaceholders["crashlyticsCollectionEnabled"] = "false"
+        }
+        sourceSets.getByName("beta") {
             manifest.srcFile("src/demo/AndroidManifest.xml")
             res.srcDir("src/demo/res")
         }
