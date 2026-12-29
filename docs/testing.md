@@ -160,9 +160,11 @@ Kover-метрику основного проекта. Его тесты зап
 - **Compose UI не тестируется.** Экраны и компоненты `core:uikit` исключены из Kover-метрики,
   тестов на них пока нет.
 - Инструментальные тесты SQLCipher, Android Keystore и хранилища идут на
-  [эмуляторах в CI](../.github/workflows/device-tests.yml). Для проверки миграции
-  запусти `./gradlew :core:database:connectedDebugAndroidTest`. Тест использует
-  MigrationTestHelper и зашифрованный файл со [схемой 9](bd.md).
+  [эмуляторах в CI](../.github/workflows/device-tests.yml). Для проверки миграций
+  запусти `./gradlew :core:database:connectedDebugAndroidTest`. В `SqlCipherDatabaseFactoryTest`
+  помощник `MigrationTestHelper` сверяет каждый переход с [экспортированной схемой](bd.md).
+  Отдельные тесты открывают базы версий 9, 10 и 11 через рабочую фабрику и проверяют
+  [сохранность данных после обновления](../core/database/README.md#проверка-миграций).
 - **Compose Preview Screenshot Testing не подключён.** Официальная настройка плагина
   `com.android.compose.screenshot` — два шага: флаг `android.experimental.enableScreenshotTest=true`
   в корневом `gradle.properties` и `experimentalProperties["android.experimental.enableScreenshotTest"] = true`
