@@ -1,5 +1,7 @@
 package soft.divan.financemanager.feature.account.impl.precenter.viewModel
 
+import soft.divan.financemanager.core.domain.model.DemoMode
+import soft.divan.financemanager.core.domain.model.DemoConfig
 import androidx.lifecycle.SavedStateHandle
 
 import io.mockk.coEvery
@@ -99,15 +101,21 @@ class AccountViewModelTest {
         Dispatchers.resetMain()
     }
 
-    private fun createModeViewModel(handle: SavedStateHandle = SavedStateHandle()) =
-        viewModel(null, handle)
+    private fun createModeViewModel(
+        handle: SavedStateHandle = SavedStateHandle(),
+        demo: DemoConfig? = null
+    ) = viewModel(null, handle, demo)
 
     private fun editModeViewModel(
         id: String = "local-1",
         handle: SavedStateHandle = SavedStateHandle()
     ) = viewModel(id, handle)
 
-    private fun viewModel(id: String?, handle: SavedStateHandle) = AccountViewModel(
+    private fun viewModel(
+        id: String?,
+        handle: SavedStateHandle,
+        demo: DemoConfig? = null
+    ) = AccountViewModel(
         createAccountUseCase = createAccountUseCase,
         updateAccountUseCase = updateAccountUseCase,
         getAccountByIdUseCase = getAccountByIdUseCase,
@@ -117,7 +125,8 @@ class AccountViewModelTest {
         clock = clock,
         savedStateHandle = handle,
         drafts = drafts,
-        accountId = id
+        accountId = id,
+        demoConfig = demo
     ).also { it.loadAccount() }
 
     private fun CoroutineScope.subscribe(vm: AccountViewModel): Job =
@@ -125,6 +134,23 @@ class AccountViewModelTest {
 
     private fun successState(vm: AccountViewModel) =
         vm.uiState.value as AccountUiState.Success
+
+    @Test
+    fun `public demo fixes account currency to USD`() = runTest {
+        val demo = DemoConfig(DemoMode.Public)
+        val handle = SavedStateHandle()
+        val vm = createModeViewModel(handle, demo)
+        val job = subscribe(vm)
+        vm.updateCurrency(CurrencySymbol.RUB.id)
+        assertThat(successState(vm).account.currencyId).isEqualTo(CurrencySymbol.USD.id)
+        assertThat(successState(vm).currencyEditable).isFalse()
+        vm.updateName("Travel")
+        vm.onBalanceInputChanged("25.")
+        val restored = createModeViewModel(restoredHandle(handle), demo)
+        assertThat(successState(restored).account).isEqualTo(successState(vm).account)
+        assertThat(successState(restored).currencyEditable).isFalse()
+        job.cancel()
+    }
 
     /* ---------- create mode ---------- */
 

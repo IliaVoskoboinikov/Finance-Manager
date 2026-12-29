@@ -1,6 +1,8 @@
 package soft.divan.financemanager.core.data.repository
 
 import io.mockk.coEvery
+import soft.divan.financemanager.core.domain.model.DemoConfig
+import soft.divan.financemanager.core.domain.model.DemoMode
 import io.mockk.coVerify
 import io.mockk.mockk
 import io.mockk.slot
@@ -29,13 +31,16 @@ class CategoryRepositoryImplTest {
     private val appCoroutineContext = RecordingAppCoroutineContext()
     private val errorLogger = mockk<ErrorLogger>(relaxed = true)
 
-    private val repository = CategoryRepositoryImpl(
+    private val repository = repository()
+
+    private fun repository(demo: DemoConfig? = null) = CategoryRepositoryImpl(
         remoteDataSource = remoteDataSource,
         localDataSource = localDataSource,
         syncManager = syncManager,
         appCoroutineContext = appCoroutineContext,
         dataGuard = PassThroughDataGuard,
-        errorLogger = errorLogger
+        errorLogger = errorLogger,
+        demoConfig = demo
     )
 
     private fun entity(id: String, isIncome: Boolean = false) = CategoryEntity(
@@ -55,6 +60,23 @@ class CategoryRepositoryImplTest {
         emoji = "🍔",
         isIncome = isIncome
     )
+
+    @Test
+    fun `both demos read local categories without remote requests`() = runTest {
+        val category = entity("1", isIncome = true)
+        coEvery { localDataSource.getAll() } returns flowOf(listOf(category))
+        coEvery { localDataSource.getByType(true) } returns flowOf(listOf(category))
+        for (mode in listOf(DemoMode.Local, DemoMode.Public)) {
+            val repo = repository(DemoConfig(mode))
+            val all = repo.getAll().first() as DomainResult.Success
+            val income = repo.getByType(true).first() as DomainResult.Success
+            assertThat(all.data.map { it.id }).containsExactly("1")
+            assertThat(income.data).isEqualTo(all.data)
+            appCoroutineContext.runAll()
+        }
+        coVerify(exactly = 0) { syncManager.pullServerData() }
+        coVerify(exactly = 0) { remoteDataSource.getByType(any()) }
+    }
 
     /* ---------- getAll ---------- */
 

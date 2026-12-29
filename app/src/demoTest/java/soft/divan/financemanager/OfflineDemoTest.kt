@@ -14,6 +14,7 @@ import org.junit.Rule
 import org.junit.Test
 import soft.divan.financemanager.feature.auth.impl.R as AuthResources
 import soft.divan.financemanager.presenter.MainActivity
+import soft.divan.financemanager.feature.settings.impl.R as SettingsResources
 
 class OfflineDemoTest {
     @get:Rule
@@ -32,6 +33,12 @@ class OfflineDemoTest {
         awaitText("Demo · USD").assertIsDisplayed()
         awaitText("5700 $").assertIsDisplayed()
         assertTrue(FirebaseApp.getApps(activity).isEmpty())
+        awaitText(activity.getString(R.string.settings)).performClick()
+        awaitText(activity.getString(SettingsResources.string.program_notes)).assertIsDisplayed()
+        val sync = activity.getString(SettingsResources.string.synchronization)
+        compose.onNodeWithText(sync).assertDoesNotExist()
+        awaitText(activity.getString(SettingsResources.string.program_notes)).performClick()
+        awaitText(activity.getString(SettingsResources.string.demo_privacy)).assertIsDisplayed()
     }
 
     private fun awaitText(text: String) = with(compose) {

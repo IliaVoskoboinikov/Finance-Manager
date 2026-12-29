@@ -22,6 +22,8 @@ PIN-кодом, ключ утерян), поколение данных (`Observ
 и известна. Для пустого списка, неизвестной валюты или нескольких валют используется выбранная
 валюта. Пересчёт по курсу пока отсутствует ([FM-67](https://github.com/IliaVoskoboinikov/Finance-Manager/issues/67)).
 
+DemoMode определяет режим по точному имени пакета. DemoConfig передаёт его через Hilt.
+
 ## Module dependency graph
 
 <!--region graph-->

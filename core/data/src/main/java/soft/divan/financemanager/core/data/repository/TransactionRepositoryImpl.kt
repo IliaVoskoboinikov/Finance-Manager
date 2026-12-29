@@ -1,5 +1,7 @@
 package soft.divan.financemanager.core.data.repository
 
+import soft.divan.financemanager.core.domain.error.DomainError
+import soft.divan.financemanager.core.domain.model.DemoConfig
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import soft.divan.financemanager.core.data.transaction.TransactionRunner
@@ -49,11 +51,15 @@ class TransactionRepositoryImpl @Inject constructor(
     private val outboxEnqueuer: OutboxEnqueuer,
     private val outboxLocalDataSource: OutboxLocalDataSource,
     private val appCoroutineContext: AppCoroutineContext,
-    private val errorLogger: ErrorLogger
+    private val errorLogger: ErrorLogger,
+    private val demoConfig: DemoConfig? = null
 ) : TransactionRepository {
 
     /** Сохраняет транзакцию локально и ставит её создание в очередь исходящих операций. */
     override suspend fun create(transaction: Transaction): DomainResult<Unit> {
+        if (demoConfig?.allowsCurrency(transaction.currencyId) == false) {
+            return DomainResult.Failure(DomainError.OperationNotAllowed)
+        }
         val transactionEntity = transaction.toEntity(
             serverId = null,
             syncStatus = SyncStatus.PENDING_CREATE
@@ -90,12 +96,14 @@ class TransactionRepositoryImpl @Inject constructor(
         val startDateStr = ApiDateMapper.toApiDate(startDate)
         val endDateStr = ApiDateMapper.toApiDate(endDate)
 
-        appCoroutineContext.launch {
-            syncManager.pullFromRemoteForAccount(
-                accountLocalId = accountId,
-                startDate = startDateStr,
-                endDate = endDateStr
-            )
+        if (demoConfig?.mode?.isOffline != true) {
+            appCoroutineContext.launch {
+                syncManager.pullFromRemoteForAccount(
+                    accountLocalId = accountId,
+                    startDate = startDateStr,
+                    endDate = endDateStr
+                )
+            }
         }
 
         return safeDbFlow(errorLogger) {
@@ -122,7 +130,7 @@ class TransactionRepositoryImpl @Inject constructor(
 
         // Несинхронизированную транзакцию догонять не нужно: её создание уже стоит в очереди
         val serverId = transactionEntity.serverId
-        if (serverId != null) {
+        if (serverId != null && demoConfig?.mode?.isOffline != true) {
             appCoroutineContext.launchSync {
                 refreshFromServer(transactionEntity, serverId)
             }
@@ -198,7 +206,11 @@ class TransactionRepositoryImpl @Inject constructor(
      * считается затронутым ею.
      */
     override suspend fun update(transaction: Transaction): DomainResult<Unit> {
-        val resultDb = getLocalOrFail(transaction.id)
+        val resultDb = if (demoConfig?.allowsCurrency(transaction.currencyId) == false) {
+            DomainResult.Failure(DomainError.OperationNotAllowed)
+        } else {
+            getLocalOrFail(transaction.id)
+        }
         if (resultDb is DomainResult.Failure) return resultDb
 
         val transactionEntity = (resultDb as DomainResult.Success).data

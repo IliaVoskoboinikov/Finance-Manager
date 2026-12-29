@@ -1,5 +1,6 @@
 package soft.divan.financemanager
 
+import soft.divan.financemanager.core.domain.model.DemoMode
 import android.app.Application
 import androidx.lifecycle.ProcessLifecycleOwner
 import dagger.hilt.android.HiltAndroidApp
@@ -48,7 +49,7 @@ class App : Application() {
         applicationScope.launch { initializeLocalData() }
         ProcessLifecycleOwner.get().lifecycle.addObserver(localDataAutoLock)
         applicationScope.launch(ioDispatcher) { legacyHttpCache.delete() }
-        if (packageName == "soft.divan.financemanager.demo") return
+        if (DemoMode.fromPackage(packageName).isOffline) return
         applicationScope.launch(Dispatchers.Default) {
             syncInitializer.initialize()
         }

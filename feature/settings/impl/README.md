@@ -49,3 +49,7 @@ graph TB
     :feature:settings:api --> :core:feature-api
     classDef android-library fill: #9BF6FF, stroke: #000, stroke-width: 2px, color: #000;
 ```
+
+## Офлайн-демо
+
+Оба демопакета скрывают синхронизацию и показывают локальную политику конфиденциальности в разделе «О программе».

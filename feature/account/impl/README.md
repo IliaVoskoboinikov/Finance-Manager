@@ -62,3 +62,7 @@ graph TB
 
     classDef android-library fill:#9BF6FF,stroke:#000,stroke-width:2px,color:#000;
 ```
+
+## Офлайн-демо
+
+В публичном демо счёт создаётся в USD, выбор валюты отключён.

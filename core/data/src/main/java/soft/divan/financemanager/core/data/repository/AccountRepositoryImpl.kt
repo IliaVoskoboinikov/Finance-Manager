@@ -1,5 +1,7 @@
 package soft.divan.financemanager.core.data.repository
 
+import soft.divan.financemanager.core.domain.error.DomainError
+import soft.divan.financemanager.core.domain.model.DemoConfig
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import soft.divan.financemanager.core.data.transaction.TransactionRunner
@@ -46,11 +48,15 @@ class AccountRepositoryImpl @Inject constructor(
     private val outboxEnqueuer: OutboxEnqueuer,
     private val outboxLocalDataSource: OutboxLocalDataSource,
     private val appCoroutineContext: AppCoroutineContext,
-    private val errorLogger: ErrorLogger
+    private val errorLogger: ErrorLogger,
+    private val demoConfig: DemoConfig? = null
 ) : AccountRepository {
 
     /** Сохраняет счёт локально и ставит его создание в очередь исходящих операций. */
     override suspend fun create(account: Account): DomainResult<Unit> {
+        if (demoConfig?.allowsCurrency(account.currencyId) == false) {
+            return DomainResult.Failure(DomainError.OperationNotAllowed)
+        }
         val accountEntity = account.toEntity(serverId = null, syncStatus = SyncStatus.PENDING_CREATE)
 
         return transactionRunner.runInTransaction {
@@ -73,8 +79,10 @@ class AccountRepositoryImpl @Inject constructor(
 
     /** Сразу получаем поток данных с БД и сразу запускаем синхронизацию */
     override fun getAll(): Flow<DomainResult<List<Account>>> {
-        appCoroutineContext.launch {
-            syncManager.pullServerData()
+        if (demoConfig?.mode?.isOffline != true) {
+            appCoroutineContext.launch {
+                syncManager.pullServerData()
+            }
         }
         return safeDbFlow(errorLogger) {
             localDataSource.getAll().map { list ->
@@ -94,8 +102,10 @@ class AccountRepositoryImpl @Inject constructor(
      * Pull запускается, как в [getAll]: use case'ы истории подписываются только на этот поток.
      */
     override fun getAllIncludingArchived(): Flow<DomainResult<List<Account>>> {
-        appCoroutineContext.launch {
-            syncManager.pullServerData()
+        if (demoConfig?.mode?.isOffline != true) {
+            appCoroutineContext.launch {
+                syncManager.pullServerData()
+            }
         }
         return safeDbFlow(errorLogger) {
             localDataSource.getAll().map { list -> list.map { it.toDomain() } }
@@ -115,7 +125,7 @@ class AccountRepositoryImpl @Inject constructor(
 
         // Несинхронизированный счёт догонять не нужно: его создание уже стоит в очереди
         val serverId = accountEntity.serverId
-        if (serverId != null) {
+        if (serverId != null && demoConfig?.mode?.isOffline != true) {
             appCoroutineContext.launchSync {
                 refreshFromServer(localId = accountEntity.localId, serverId = serverId)
             }
@@ -171,7 +181,11 @@ class AccountRepositoryImpl @Inject constructor(
      * запускаем синхронизацию если аккаунт не синхронизирован с сервером то создаем на сервере и
      * обновляем локально, иначе просто обновляем на сервере */
     override suspend fun update(account: Account): DomainResult<Unit> {
-        val resultDb = getLocalOrFail(account.id)
+        val resultDb = if (demoConfig?.allowsCurrency(account.currencyId) == false) {
+            DomainResult.Failure(DomainError.OperationNotAllowed)
+        } else {
+            getLocalOrFail(account.id)
+        }
         if (resultDb is DomainResult.Failure) return resultDb
 
         val accountEntity = (resultDb as DomainResult.Success).data

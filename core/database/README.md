@@ -69,7 +69,11 @@ graph TB
 
 ## Пример данных
 
-Только пакет `soft.divan.financemanager.demo` регистрирует дополнительный Room callback
+Пакеты `soft.divan.financemanager.demo` и `soft.divan.financemanager.demo.public` регистрируют Room callback
 `DemoSeed`. При создании файла он добавляет один долларовый счёт и 90 операций за 178 дней.
 Используются 24 штатные категории. Баланс вычисляется по операциям. Очередь Outbox остаётся пустой.
 Проверка изоляции — `./gradlew :core:database:testDebugUnitTest --tests "*DemoSeedTest"`.
+
+## Офлайн-демо
+
+Публичный пакет .demo.public получает собственную базу с теми же примерами USD, что и локальное демо.
