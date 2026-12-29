@@ -19,12 +19,45 @@ class PinAttemptPolicyTest {
 
     /** Монотонные часы — время с загрузки устройства. */
     private var elapsed = Duration.ofHours(DAY_HOURS)
-    private val policy = PinAttemptPolicy(clock) { elapsed.toMillis() }
+    private var boot = 1
+    private val monotonic = object : MonotonicClock {
+        override fun elapsedMillis() = elapsed.toMillis()
+        override val bootCount get() = boot
+    }
+    private val policy = PinAttemptPolicy(clock, monotonic)
 
     /** Проходит реальное время: идут и часы системы, и монотонные. */
     private fun pass(duration: Duration) {
         now += duration
         elapsed += duration
+    }
+
+    @Test
+    fun `ui deadline stays on elapsed time and accounts for reboot`() {
+        val attempts = policy.afterFailure(PinAttempts(failures = 4))
+        val deadline = elapsed.plusSeconds(30).toMillis()
+        now = now.minusSeconds(3_600)
+        assertThat(policy.lockedUntilElapsed(attempts)).isEqualTo(deadline)
+
+        boot++
+        elapsed = Duration.ofSeconds(10)
+        assertThat(policy.lockedUntilElapsed(attempts)).isEqualTo(30_000L)
+        elapsed = Duration.ofSeconds(30)
+        assertThat(policy.lockedUntilElapsed(attempts)).isNull()
+        elapsed = Duration.ofMillis(attempts.lockoutStartedAtElapsed)
+        assertThat(policy.lockedUntilElapsed(attempts)).isNull()
+        assertThat(policy.lockedUntil(attempts)).isNull()
+    }
+
+    @Test
+    fun `old record detected after reboot keeps the new anchor across restarts`() {
+        val old = PinAttempts(5, 30_000L, 600_000L)
+        elapsed = Duration.ofSeconds(10)
+        val restored = policy.restore(old)
+        assertThat(restored.failures).isEqualTo(old.failures)
+        assertThat(policy.lockedUntilElapsed(restored)).isEqualTo(30_000L)
+        elapsed = Duration.ofMinutes(10)
+        assertThat(policy.lockedUntilElapsed(policy.restore(restored))).isNull()
     }
 
     @Test

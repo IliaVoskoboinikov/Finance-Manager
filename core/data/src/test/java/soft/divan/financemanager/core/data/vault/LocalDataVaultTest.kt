@@ -403,6 +403,25 @@ class LocalDataVaultTest {
     }
 
     @Test
+    fun `failed pause restoration on show and entry keeps the vault locked until retry`() = vaultTest {
+        lockedAtPinLevel()
+        val old = PinAttempts(5, 30_000L, 600_000L)
+        harness.store.writeAttempts(old)
+        harness.elapsed = java.time.Duration.ofSeconds(30)
+        harness.store.failNextAttemptsWrite = IOException("disk")
+        val shown = unlocker.pinLockout()
+        harness.store.failNextAttemptsWrite = IOException("disk")
+        val entered = unlocker.unlockWithPin(PIN.toCharArray())
+
+        assertThat(shown.storageError).isTrue()
+        assertThat(shown.attemptsLeft).isEqualTo(5)
+        assertThat(entered).isEqualTo(VaultPinResult.Done(PinUnlockResult.StorageError))
+        assertThat(harness.store.readAttempts()).isEqualTo(old)
+        assertThat(unlocker.unlockWithPin(PIN.toCharArray()))
+            .isEqualTo(VaultPinResult.Done(PinUnlockResult.Success))
+    }
+
+    @Test
     fun `pin lockout reports what is left`() = vaultTest {
         lockedAtPinLevel()
         repeat(PinAttemptPolicy.FREE_FAILURES + 1) { unlocker.unlockWithPin(WRONG.toCharArray()) }

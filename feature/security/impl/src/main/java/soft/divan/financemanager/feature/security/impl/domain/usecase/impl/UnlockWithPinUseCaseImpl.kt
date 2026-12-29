@@ -22,13 +22,17 @@ class UnlockWithPinUseCaseImpl @Inject constructor(
         when (val result = localData.unlockWithPin(pin)) {
             PinUnlockResult.Success -> PinCheckResult.Correct
 
-            PinUnlockResult.NotRequired -> checkHash(pin)
+            PinUnlockResult.NotRequired -> withContext(ioDispatcher) {
+                securityRepository.unlockUiWithPin(pin)
+            }
 
             is PinUnlockResult.WrongPin -> PinCheckResult.Wrong(result.lockout.toStatus())
 
             is PinUnlockResult.LockedOut -> PinCheckResult.LockedOut(result.lockout.toStatus())
 
             PinUnlockResult.KeyLost -> PinCheckResult.KeyLost
+
+            PinUnlockResult.StorageError -> PinCheckResult.StorageError
 
             PinUnlockResult.Wiped -> {
                 // PIN забыт или подбирается — оставлять его замком нового пустого профиля нельзя
@@ -37,16 +41,14 @@ class UnlockWithPinUseCaseImpl @Inject constructor(
             }
         }
 
-    private suspend fun checkHash(pin: String): PinCheckResult =
-        if (withContext(ioDispatcher) { securityRepository.verifyPin(pin) }) {
-            PinCheckResult.Correct
-        } else {
-            PinCheckResult.Wrong(PinLockStatus.UNLIMITED)
-        }
+    override suspend fun resetUiPinAttempts() = withContext(ioDispatcher) {
+        securityRepository.resetUiPinAttempts()
+    }
 }
 
 /** Учёт попыток хранилища ключей → состояние замка для экрана. */
 internal fun PinLockout.toStatus() = PinLockStatus(
     attemptsLeft = attemptsLeft,
-    lockedUntil = lockedUntil
+    lockedUntil = lockedUntil,
+    storageError = storageError
 )

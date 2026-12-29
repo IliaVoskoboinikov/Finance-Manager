@@ -65,14 +65,14 @@ class PinLockViewModel @Inject constructor(
             // Замок показывается только при существующих ключах (данные открыты или заперты
             // PIN-ом), поэтому уровень известен сразу
             val pinLevel = observeProtectionLevel().first() == DataProtectionLevel.PIN
+            val status = getPinLockStatus()
             _uiState.update {
                 it.copy(
-                    status = getPinLockStatus(),
-                    error = null,
+                    status = status,
+                    error = if (status.storageError) PinLockError.StorageError else null,
                     dataProtectedByPin = pinLevel,
                     biometricEnabled = !pinLevel || biometrics.observeEnabled().first(),
-                    isGuest = getAuthStatus().first() != AuthStatus.AUTHORIZED,
-                    inProgress = false
+                    isGuest = getAuthStatus().first() != AuthStatus.AUTHORIZED
                 )
             }
         }
@@ -84,7 +84,6 @@ class PinLockViewModel @Inject constructor(
         _uiState.update { it.copy(inProgress = true) }
         viewModelScope.launch {
             val result = unlockWithPin(pin)
-            _uiState.update { it.copy(inProgress = false) }
             when (result) {
                 PinCheckResult.Correct -> _events.send(PinLockEvent.Unlocked)
 
@@ -97,15 +96,20 @@ class PinLockViewModel @Inject constructor(
 
                 is PinCheckResult.LockedOut -> showStatus(result.status, PinLockError.LockedOut)
 
+                PinCheckResult.StorageError -> showStatus(getPinLockStatus(), PinLockError.StorageError)
+
                 // Экран восстановления покажет хост: состояние данных уже KeyLost
                 PinCheckResult.KeyLost -> Unit
             }
+            _uiState.update { it.copy(inProgress = false) }
         }
     }
 
     /** Пауза закончилась — ввод снова доступен. */
     fun onLockoutExpired() {
-        _uiState.update { it.copy(status = it.status.copy(lockedUntil = null), error = null) }
+        _uiState.update {
+            it.copy(status = it.status.copy(lockedUntil = null, lockedUntilElapsed = null), error = null)
+        }
     }
 
     /** Нажата кнопка биометрии или экран открылся — готовим системный запрос. */
@@ -133,13 +137,22 @@ class PinLockViewModel @Inject constructor(
     fun onBiometricSucceeded() {
         val session = biometricSession
         biometricSession = null
+        if (_uiState.value.inProgress) {
+            if (session != null) viewModelScope.launch { biometrics.cancel(session) }
+            return
+        }
+        _uiState.update { it.copy(inProgress = true) }
         viewModelScope.launch {
             val unlocked = session == null || biometrics.finishUnlock(session)
-            if (unlocked) {
-                _events.send(PinLockEvent.Unlocked)
-            } else {
-                _uiState.update { it.copy(error = PinLockError.BiometricInvalidated) }
+            // На L0/L1 системная биометрия самостоятельна. Сбой сброса оставляет прежний учёт PIN.
+            if (unlocked && !_uiState.value.dataProtectedByPin) unlockWithPin.resetUiPinAttempts()
+            _uiState.update {
+                it.copy(
+                    inProgress = false,
+                    error = if (unlocked) null else PinLockError.BiometricInvalidated
+                )
             }
+            if (unlocked) _events.send(PinLockEvent.Unlocked)
         }
     }
 
@@ -170,7 +183,8 @@ class PinLockViewModel @Inject constructor(
         }
     }
 
+    // При StorageError перечитываем статус: commit() может обновить память даже при сбое записи.
     private fun showStatus(status: PinLockStatus, error: PinLockError) {
-        _uiState.update { it.copy(status = status, error = error) }
+        _uiState.update { it.copy(status = status, error = error, inProgress = false) }
     }
 }

@@ -9,6 +9,9 @@ sealed interface PinUnlockResult {
     /** Уровень защиты не требует PIN для данных — проверять PIN нужно обычным способом. */
     data object NotRequired : PinUnlockResult
 
+    /** Сохранить восстановленную паузу не удалось. PIN не проверялся. */
+    data object StorageError : PinUnlockResult
+
     /** PIN неверный; ошибка учтена. */
     data class WrongPin(val lockout: PinLockout) : PinUnlockResult
 

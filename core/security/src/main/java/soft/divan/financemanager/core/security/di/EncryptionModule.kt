@@ -2,6 +2,7 @@ package soft.divan.financemanager.core.security.di
 
 import android.content.Context
 import android.os.SystemClock
+import android.provider.Settings
 import androidx.datastore.core.DataStore
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
@@ -41,7 +42,16 @@ interface EncryptionModule {
 
         /** Монотонные часы для пауз за неверный PIN — см. `PinAttemptPolicy`. */
         @Provides
-        fun provideMonotonicClock(): MonotonicClock = MonotonicClock(SystemClock::elapsedRealtime)
+        @Singleton
+        fun provideMonotonicClock(@ApplicationContext context: Context): MonotonicClock =
+            object : MonotonicClock {
+                override fun elapsedMillis(): Long = SystemClock.elapsedRealtime()
+
+                override val bootCount: Int? by lazy {
+                    Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, -1)
+                        .takeIf { it >= 0 }
+                }
+            }
 
         /**
          * Набор ключей лежит в `noBackupFilesDir`: система не включает этот каталог ни в облачный

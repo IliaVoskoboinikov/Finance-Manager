@@ -11,4 +11,7 @@ fun interface MonotonicClock {
 
     /** Сколько миллисекунд прошло с загрузки устройства. */
     fun elapsedMillis(): Long
+
+    /** Номер загрузки устройства, если доступен. */
+    val bootCount: Int? get() = null
 }
