@@ -1,5 +1,7 @@
 # Coroutines & Concurrency
 
+**English** · [Русский](coroutines.ru.md)
+
 ## Principles
 *   **Structured Concurrency:** Always use a `CoroutineScope` (e.g., `viewModelScope`).
 *   **Never use GlobalScope.**

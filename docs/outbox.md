@@ -1,90 +1,71 @@
-# Outbox — очередь исходящих операций
+# Outbox — outgoing operations
 
-Как локальное изменение доезжает до сервера: что кладётся в очередь, кто её разбирает, что
-происходит при сбоях и почему повтор безопасен.
+**English** · [Русский](outbox.ru.md)
 
-Смежные документы: [Idempotency](./idempotency.md) (почему повтор не создаёт дублей),
-[Post-commit sync](./post-commit-sync.md) (механизм отложенного запуска),
-[Synchronization](./synchronization.md) (обратное направление — pull с сервера).
+How local changes reach the server, what the queue stores, how failures are handled and why retries are safe.
 
-## Зачем это нужно
+See [Idempotency](./idempotency.md) for duplicate prevention, [Post-commit sync](./post-commit-sync.md) for deferred scheduling and [Synchronization](./synchronization.md) for server pulls.
 
-Приложение offline-first: запись всегда идёт в Room, а сервер узнаёт о ней потом. Значит на
-каждое изменение нужно сделать **две** вещи в разных системах — записать в базу и отправить на
-сервер, — но общей транзакции на них нет. Эта ситуация называется **dual-write**, и она ломается
-двумя способами:
+## Why an outbox?
 
-- записали в базу, но отправить не успели (приложение закрыли, сеть пропала) — **изменение
-  осталось только на устройстве**;
-- отправили на сервер, а локальная транзакция откатилась — на сервере появился **фантом**,
-  которого нет локально.
+Finance Manager writes to Room first and tells the server later. Each change requires two writes in separate systems without a shared transaction. This dual-write problem has two failure modes.
 
-Плюс отдельный случай: запрос дошёл, сервер его применил, а **ответ не вернулся**. Клиент считает,
-что не получилось, и повторяет — так рождается дубль.
+- If the app closes or the network fails after the database write, the change remains only on the device.
+- If the server accepts the change before the local transaction rolls back, the server has a phantom record.
 
-Идея outbox: **убрать ненадёжную сеть из момента записи**. Операция не отправляется сразу — она
-*ставится в очередь в той же базе и той же транзакции*, что и сами данные. Дальше очередь
-разбирает отдельный процесс, у которого есть право ошибаться и повторять.
+The server may also apply a request whose response never reaches the client. A retry can then create a duplicate.
 
-## Как это устроено у нас
+The outbox removes network access from the write path. The app queues the operation in the same database transaction as the data. A separate process handles delivery and retries.
+
+## How it works
 
 ```mermaid
 flowchart LR
-    UI["ViewModel / UseCase"] --> Repo["Репозиторий"]
+    UI["ViewModel / UseCase"] --> Repo["Repository"]
 
-    subgraph TX["Одна Room-транзакция"]
-      Domain[("Доменная таблица<br/>transactions / account")]
-      Queue[("Таблица outbox<br/>операция + снимок запроса")]
+    subgraph TX["One Room transaction"]
+      Domain[("Domain table<br/>transactions / account")]
+      Queue[("Outbox table<br/>operation and request snapshot")]
     end
 
     Repo --> Domain
     Repo --> Queue
 
-    TX -.->|"после commit"| Proc["OutboxProcessor"]
-    Worker["SyncWorker<br/>(WorkManager, по расписанию)"] --> Proc
+    TX -.->|"after commit"| Proc["OutboxProcessor"]
+    Worker["SyncWorker<br/>(WorkManager, scheduled)"] --> Proc
     Proc --> Sender["OutboxSender<br/>Transaction / Account"]
-    Sender --> Server(["Сервер"])
+    Sender --> Server(["Server"])
 ```
 
-Ключевых участников шесть.
-
-| Компонент | Роль |
+| Component | Role |
 |---|---|
-| [`OutboxEntryEntity`](../core/database/src/main/java/soft/divan/financemanager/core/database/entity/OutboxEntryEntity.kt) | строка очереди: что за операция, снимок тела запроса, статус, попытки |
-| [`OutboxEnqueuer`](../core/data/src/main/java/soft/divan/financemanager/core/data/outbox/OutboxEnqueuer.kt) | кладёт операцию в очередь **внутри транзакции** доменной записи |
-| [`OutboxProcessor`](../core/data/src/main/java/soft/divan/financemanager/core/data/outbox/OutboxProcessor.kt) | какие записи брать, в каком порядке и когда остановиться |
-| [`OutboxEntryHandler`](../core/data/src/main/java/soft/divan/financemanager/core/data/outbox/OutboxEntryHandler.kt) | судьба одной записи: подтвердить, повторить позже, увести в dead-letter |
-| [`OutboxSender`](../core/data/src/main/java/soft/divan/financemanager/core/data/outbox/OutboxSender.kt) | знает про эндпоинты: разбирает снимок, ходит в сеть, применяет ответ локально |
-| [`OutboxDao`](../core/database/src/main/java/soft/divan/financemanager/core/database/dao/OutboxDao.kt) | запросы очереди (выборка готовых, переходы статусов) |
+| [`OutboxEntryEntity`](../core/database/src/main/java/soft/divan/financemanager/core/database/entity/OutboxEntryEntity.kt) | Queue row with operation, request snapshot, status and attempts |
+| [`OutboxEnqueuer`](../core/data/src/main/java/soft/divan/financemanager/core/data/outbox/OutboxEnqueuer.kt) | Enqueue inside the domain write transaction |
+| [`OutboxProcessor`](../core/data/src/main/java/soft/divan/financemanager/core/data/outbox/OutboxProcessor.kt) | Select entries, order them and decide when to stop |
+| [`OutboxEntryHandler`](../core/data/src/main/java/soft/divan/financemanager/core/data/outbox/OutboxEntryHandler.kt) | Confirm, retry or move one entry to dead letter |
+| [`OutboxSender`](../core/data/src/main/java/soft/divan/financemanager/core/data/outbox/OutboxSender.kt) | Parse snapshots, call endpoints and apply the response locally |
+| [`OutboxDao`](../core/database/src/main/java/soft/divan/financemanager/core/database/dao/OutboxDao.kt) | Select ready entries and update statuses |
 
-### Что лежит в записи очереди
+### What an entry contains
 
-Главное решение: очередь хранит **снимок запроса** (`payload` — готовый JSON), а не ссылку на
-доменную строку. Операция — это факт из прошлого, и последующие правки сущности не должны менять
-то, что мы уже решили отправить.
+The queue stores a request snapshot (`payload`, ready JSON). Later edits cannot change the contents of an earlier operation. `targetServerId` records the resource address for `PUT` and `DELETE` so delivery can proceed after the local row disappears.
 
-Кроме тела, в строке есть `targetServerId` — адрес ресурса для `PUT`/`DELETE`. Он хранится, а не
-вычисляется при отправке, чтобы операцию можно было выполнить, даже если доменной строки локально
-уже нет.
-
-Три идентификатора в записи легко перепутать, поэтому явно:
-
-| Поле | Адресует | Пример значения |
+| Field | Identifies | Example |
 |---|---|---|
-| `entityLocalId` | **сущность** — какую строку меняем | `localId` транзакции |
-| `dependencyKey` | **предшественника** — кто обязан уехать раньше | `localId` счёта этой транзакции |
-| `formerDependencyKey` | **прежнего предшественника** — от кого операция уводит сущность | `localId` старого счёта при переносе транзакции; обычно `null` |
-| `idempotencyKey` | **операцию** — какое именно изменение | новый UUID на каждую постановку |
+| `entityLocalId` | Entity being changed | Transaction `localId` |
+| `dependencyKey` | Predecessor that must go first | Account `localId` |
+| `formerDependencyKey` | Previous owner | Previous account `localId` on transfer, usually `null` |
+| `idempotencyKey` | Operation | New UUID per enqueue |
 
-### Постановка в очередь
+### Enqueueing
 
-Репозиторий делает обе записи одной транзакцией:
+The repository writes both records in one transaction.
 
 ```kotlin
 transactionRunner.runInTransaction {
     safeDbCall(errorLogger) {
-        localDataSource.insert(transactionEntity)      // данные
-        outboxEnqueuer.enqueue(                        // намерение их отправить
+        localDataSource.insert(transactionEntity)      // Data
+        outboxEnqueuer.enqueue(                        // Intent to send
             entityType = OutboxEntityType.TRANSACTION,
             entityLocalId = transactionEntity.localId,
             operation = OutboxOperation.CREATE,
@@ -95,389 +76,231 @@ transactionRunner.runInTransaction {
 }
 ```
 
-Отсюда следует главная гарантия: **фантом невозможен**. Откатилась транзакция — исчезли оба
-факта, и отправлять становится нечего.
+Rollback removes both records, preventing phantom writes. `rollbackOnError()` is essential. `safeDbCall` returns `Failure` for exceptions and Room rolls back only on an exception. Otherwise a failed `enqueue` due to a full disk or serialization error could commit a local change without a queued operation. The exception reaches the outer use case runner and rolls back the entire operation.
 
-`rollbackOnError()` здесь обязателен. `safeDbCall` превращает исключение в `Failure`, а
-транзакцию откатывает только исключение: без него сбой `enqueue` (диск полон, ошибка
-сериализации) закоммитил бы доменную строку без операции в очереди — изменение осталось бы на
-устройстве навсегда. Внутри use case'а исключение доходит до внешнего runner'а и откатывает всю
-операцию.
+`enqueue` also schedules processing through `launchSync` after commit. See [post-commit sync](./post-commit-sync.md).
 
-`enqueue` заодно планирует разбор очереди — через `launchSync`, то есть **после commit**
-(см. [post-commit-sync.md](./post-commit-sync.md)). Так «положили операцию» и «попробовали
-отправить» нельзя рассинхронизировать, забыв второе.
+### Acknowledgement in one transaction
 
-### Подтверждение — тоже одной транзакцией
+Successful delivery updates the domain row (`serverId` and pending status) and closes the outbox entry. A crash between separate writes could leave a confirmed row with an open operation. After lease expiry, idempotency would prevent duplicate effects but the extra round trip and inconsistent states would remain.
 
-Успешная отправка меняет **два** факта: доменную строку (появился `serverId`, снят
-pending-статус) и запись очереди (операция закрыта). Их тоже нельзя разносить: смерть процесса
-между двумя записями оставит подтверждённую строку с незакрытой операцией, и та уедет на сервер
-повторно, когда истечёт аренда. Потери данных нет — идемпотентность делает повтор безвредным, —
-но это лишний round-trip и разъезжающиеся состояния.
+Holding a transaction across the network call would block the database until timeout. Responsibilities are split:
 
-Сложность в том, что между сетевым вызовом и записью в базу транзакцию держать нельзя: сеть
-внутри транзакции — это заблокированная база на время таймаута. Поэтому обязанности разделены:
-
-| Кто | Что делает |
+| Component | Role |
 |---|---|
-| `OutboxSender` | ходит в сеть и **описывает** нужную локальную запись — [`OutboxLocalEffect`](../core/data/src/main/java/soft/divan/financemanager/core/data/outbox/OutboxLocalEffect.kt) |
-| `OutboxEntryHandler` | применяет описание **и** закрывает запись очереди — одной транзакцией |
+| `OutboxSender` | Calls the server and describes the local write via [OutboxLocalEffect](../core/data/src/main/java/soft/divan/financemanager/core/data/outbox/OutboxLocalEffect.kt) |
+| `OutboxEntryHandler` | Applies the effect and closes the queue entry in one transaction |
 
 ```kotlin
-// OutboxEntryHandler.handle: сеть уже позади, обе записи атомарны
+// OutboxEntryHandler.handle: Network work finished, both writes are atomic
 transactionRunner.runInTransaction {
     result.localEffect?.apply()
     localDataSource.markCompleted(entry.sequenceNo, clock.millis())
 }
 ```
 
-Чтение состояния, от которого зависит запись, тоже отложено внутрь эффекта — чтобы решение
-принималось по данным на момент транзакции, а не на момент ответа сервера.
+The effect reads current state inside the transaction. Set `SYNCED` only when acknowledging the last operation for the row (`OutboxDao.hasOpenOperations`). If another edit or deletion is queued, set only `serverId` and retain the pending status. Otherwise a pull could undo the edit or return a `PENDING_DELETE` row to the lists.
 
-Так решается и главный вопрос подтверждения — **какой статус поставить строке**. `SYNCED` —
-только если подтверждённая операция последняя по этой строке (`OutboxDao.hasOpenOperations`).
-Если за ней в очереди стоят ещё — вторая правка, удаление, — строка сохраняет свой pending-статус
-и получает только `serverId`. Иначе `SYNCED` открыл бы её для pull'а, тот откатил бы
-неотправленную правку, а `PENDING_DELETE` сменился бы на `SYNCED` и вернул удалённую запись в
-списки.
+When creation succeeds without a response body, use the client ID for `serverId` because the server uses that ID. A `SYNCED` row without `serverId` would send later edits to dead letter.
 
-Если создание подтвердилось без тела ответа, `serverId` берётся равным клиентскому id: сервер
-создаёт запись именно под ним. Без этого строка стала бы `SYNCED` без `serverId`, и следующие
-правки ушли бы в dead-letter с «нет serverId».
+### Addressing unconfirmed records
 
-### Адресация ещё не подтверждённых записей
-
-Пока создание не подтверждено, `serverId` у записи `null`. Но сервер уже знает её под клиентским
-`localId` — именно с ним ушёл `POST`. Поэтому правку и удаление можно адресовать сразу:
+Before creation is acknowledged, `serverId` is `null`. The server knows the client `localId` sent in `POST`, so edits and deletes can use it immediately.
 
 ```kotlin
 private fun TransactionEntity.syncId(): String = serverId ?: localId
 ```
 
-Строгий порядок очереди гарантирует, что создание уедет раньше правок. Без этого приёма пришлось
-бы слать второй `CREATE`, а сервер отбросил бы его как дубль — и правка потерялась бы.
+The queue sends creation before edits. Without this rule, a second `CREATE` could be discarded as a duplicate and lose the edit.
 
-Так же адресуется и родитель. `accountId` в теле операции транзакции — `serverId` счёта или,
-пока его нет, `localId` счёта; он читается из строки счёта в момент постановки в очередь
-(`TransactionRepositoryImpl.getAccountSyncIdOrFail`; счёта нет локально — `NoData`, а не запрос
-с неизвестным серверу id). Копии `serverId` счёта в строке транзакции нет:
-снятая при создании, она осталась бы `null` у гостя и офлайн-счёта и после того, как счёт
-получил `serverId` (находка аудита C4, FM-139). Гостевые операции при этом просто ждут в очереди
-(`Blocked`) и после входа уезжают за созданием своего счёта.
+The transaction's `accountId` uses the account `serverId` or falls back to its `localId`. Read it when enqueueing through `TransactionRepositoryImpl.getAccountSyncIdOrFail`. A missing account gives `NoData`. Copying `serverId` into the transaction at creation would leave stale `null` for guest and offline accounts even after confirmation (audit C4, FM-139). Guest operations wait in the queue (`Blocked`) and follow account creation after sign-in.
 
-### Полный путь одной операции
+### End-to-end example
 
 ```mermaid
 sequenceDiagram
     participant UC as UseCase
     participant TR as RoomTransactionRunner
-    participant Room as Room (домен + outbox)
+    participant Room as Room (domain + outbox)
     participant OP as OutboxProcessor
-    participant Srv as Сервер
+    participant Srv as Server
 
     UC->>TR: runInTransaction { ... }
-    TR->>Room: withTransaction { запись домена + INSERT outbox(PENDING) }
-    Note over Room: атомарно — либо оба факта,<br/>либо ни одного
+    TR->>Room: withTransaction { domain write + INSERT outbox(PENDING) }
+    Note over Room: atomic — both writes or neither
     Room-->>TR: COMMIT
-    TR->>OP: разбор очереди (после commit)
-    loop пока есть готовые записи
-        OP->>Srv: POST/PUT/DELETE + Idempotency-Key операции
-        alt 2xx / повтор опознан / 404 на удалении
-            Srv-->>OP: успех
-            OP->>Room: outbox → COMPLETED, домен → SYNCED
-        else 5xx / обрыв сети
-            Srv-->>OP: временный сбой
+    TR->>OP: process queue (after commit)
+    loop while entries are ready
+        OP->>Srv: POST/PUT/DELETE + operation Idempotency-Key
+        alt 2xx / retry recognized / 404 on deletion
+            Srv-->>OP: success
+            OP->>Room: outbox → COMPLETED, domain → SYNCED
+        else 5xx / network failure
+            Srv-->>OP: transient failure
             OP->>Room: attemptCount++, nextAttemptAt = backoff
-        else отказ по существу / попытки исчерпаны
-            Srv-->>OP: терминально
+        else rejected or attempts exhausted
+            Srv-->>OP: terminal
             OP->>Room: outbox → FAILED (dead-letter)
         end
     end
 ```
 
-## Жизненный цикл записи
+## Entry lifecycle
 
 ```mermaid
 stateDiagram-v2
     [*] --> PENDING: enqueue
-    PENDING --> IN_PROGRESS: взяли в работу (аренда 5 мин)
-    IN_PROGRESS --> COMPLETED: сервер принял
-    IN_PROGRESS --> PENDING: временный сбой (attempt++, backoff)
-    IN_PROGRESS --> PENDING: аренда истекла (процесс умер)
-    IN_PROGRESS --> FAILED: отказ по существу / попытки исчерпаны
-    FAILED --> PENDING: ручной повтор
-    COMPLETED --> [*]: удаляется после прогона
+    PENDING --> IN_PROGRESS: claimed for 5 minutes
+    IN_PROGRESS --> COMPLETED: server accepted
+    IN_PROGRESS --> PENDING: transient failure (attempt++, backoff)
+    IN_PROGRESS --> PENDING: lease expired after process death
+    IN_PROGRESS --> FAILED: rejected or attempts exhausted
+    FAILED --> PENDING: manual retry
+    COMPLETED --> [*]: removed after run
 ```
 
-### Аренда вместо пометки навсегда
+### Leases instead of permanent claims
 
-`IN_PROGRESS` — это **аренда на 5 минут**, а не конечное состояние. Если процесс умрёт во время
-сетевого вызова (Android рутинно убивает фон, WorkManager снимает работу по таймауту), запись
-осталась бы в работе навсегда: её не подобрал бы ни один запрос, она не попала бы ни в счётчик,
-ни в лог — то есть **пропала бы молча**, хуже чем dead-letter.
+`IN_PROGRESS` is a five-minute lease. If Android kills the process during a network call or WorkManager times out, a permanent claim would leave an invisible entry excluded from queries, counters and logs.
 
-Поэтому выборка берёт и `PENDING`, и `IN_PROGRESS` с истёкшей арендой, а захват может перехватить
-только брошенную запись — живую увести нельзя, и это защищает от двойной отправки.
+Queries include `PENDING` and expired `IN_PROGRESS` entries. A claim can take over only an abandoned entry, protecting active sends. Expiry consumes no attempt because background termination is routine.
 
-Возврат по аренде намеренно **не тратит попытку**: убийство фонового процесса — рядовое событие,
-и списывать за него попытки значило бы отправлять исправные операции в dead-letter.
+### Response classification
 
-### Классификация ответа
+HTTP codes distinguish temporary server failure from rejected data.
 
-Исход отправки определяется по HTTP-коду — доменные ошибки для этого слишком грубы, они
-схлопывают «сервер прилёг» и «сервер отверг данные» в одно.
-
-| Ответ | Исход | Что делаем |
+| Response | Outcome | Action |
 |---|---|---|
-| `2xx` | `Success` | запись выполнена |
-| `404` на удалении | `Success` | ресурса уже нет — цель достигнута |
-| `401` | `Blocked` | сессия истекла: возвращаем в очередь, **попытку не тратим** |
-| `5xx`, обрыв сети | `Transient` | повтор с возрастающей паузой |
-| прочие `4xx` | `Terminal` | повтор не поможет → dead-letter |
+| `2xx` | `Success` | Complete |
+| `404` on delete | `Success` | Resource already absent |
+| `401` | `Blocked` | Return to queue without consuming an attempt |
+| `5xx` or network failure | `Transient` | Retry with backoff |
+| Other `4xx` | `Terminal` | Move to dead letter |
 
-Отдельно: неуспешный `CREATE` перепроверяется чтением (`GET` по клиентскому id). Сервер мог
-применить запрос и не доставить ответ — тогда запись уже там, и операция считается выполненной.
+For failed `CREATE`, read back via `GET` using the client ID. The server may have applied the operation before the response was lost. Finding the record confirms success.
 
-### Порядок: граф зависимостей вместо глобальной очереди
+### Ordering by dependency graph
 
-Операции связаны не все со всеми, а **парами**. Ровно три вида связей:
+Operations have three kinds of pairwise dependencies.
 
-| Ребро | Пример | Почему обязательно |
+| Edge | Example | Reason |
 |---|---|---|
-| прошлая операция **той же строки** | создание → правка → удаление одной транзакции | правка по несуществующему id вернёт `404` |
-| операция **предшественника** | счёт → его транзакция | сервер отвергает транзакцию с неизвестным `accountId` |
-| операция **зависящего от нас** | транзакции счёта → удаление счёта | транзакция приедет к удалённому счёту и получит `400` |
+| Earlier operation on the same row | Create → edit → delete | Editing a nonexistent ID returns `404` |
+| Predecessor operation | Account → transaction | Unknown `accountId` is rejected |
+| Dependent operation | Transactions → account deletion | Sending to a deleted account returns `400` |
 
-Третье ребро — обратное второму. Без него связь односторонняя: «транзакция после счёта»
-соблюдалось, а «удаление счёта после его транзакций» — нет. Сценарий не выдуманный: локальное
-удаление счёта **не каскадит** на его транзакции, поэтому в очереди свободно лежит
-«создать счёт → создать его транзакцию → удалить счёт».
+The third edge reverses the second. Local account deletion does not cascade to transactions, so the queue can contain account creation, transaction creation and account deletion. Two transactions on the same account wait for the account independently.
 
-Больше ничего. Две транзакции одного счёта — **ровесники**: обе ждут счёт, но друг друга не ждут.
+`dependencyKey` is the account's own `localId` for account operations and the parent account's `localId` for transactions. It points to a predecessor. Treating it as a group identifier would serialize all 50 transactions of one account and allow only one per pass.
 
-Предшественник записан в `dependencyKey`: счёт кладёт туда собственный `localId` (он ни от кого не
-зависит), транзакция — `localId` своего счёта. Это ссылка на предшественника, **не** «номер
-группы»: сериализовать всех членов группы было бы напрасно — на 50 транзакциях счёта выборка
-отдавала бы по одной за проход.
+Two mechanisms enforce order.
 
-Порядок держат два механизма:
+1. `getReadyToSend` uses `NOT EXISTS` to exclude entries with open predecessors. `ORDER BY sequenceNo` alone allowed later operations to overtake entries in backoff or under lease. Only smaller `sequenceNo` values can block a row, so no cycle can form.
+2. On transient failure, the processor remembers the operation and skips dependents for the rest of the pass. The selection barrier cannot see failures that occur after the query.
 
-1. **Барьер в выборке** (`getReadyToSend`): подзапрос `NOT EXISTS` отсекает запись, у которой есть
-   незакрытый предшественник по любому из трёх рёбер. Одного `ORDER BY sequenceNo` не хватало —
-   запись, ушедшая в backoff или удерживающая аренду, из выборки выпадала, и следующая операция
-   той же строки её обгоняла. Цикл невозможен: блокировать может только запись с **меньшим**
-   `sequenceNo`.
-2. **Пропуск зависимых в прогоне**: если операция вернула временную ошибку, процессор запоминает
-   её и пропускает всё, что с ней связано теми же рёбрами. Барьер этого знать не может — операция
-   застряла уже после того, как выборка была сделана.
+The same-row rule spans groups so ordering survives a change of owner.
 
-Проверка первого ребра намеренно **не ограничена группой**: если сущность сменит владельца, её
-операции окажутся в разных группах, но порядок между ними обязан сохраниться.
+**Changing ownership.** A transfer from account A to B has `dependencyKey = B` and `formerDependencyKey = A`. It must follow creation of B. Until delivery the server keeps the transaction on A while the local balance of A already reflects its removal.
 
-**Смена владельца.** Правка, переносящая транзакцию со счёта A на счёт B, ставится с
-`dependencyKey = B` (она обязана уехать после создания B) и `formerDependencyKey = A`. Пока она
-не отправлена, сервер держит транзакцию на A, а локально сумма уже вернулась на A. Поэтому для A
-перенос — такой же зависящий, как его собственные транзакции:
+- The third edge checks `formerDependencyKey` so deletion of A waits for the transfer.
+- `hasOpenOperationsAffecting(A)` prevents `refreshFromServer` from replacing the local balance before `PUT` arrives.
+- A stalled transfer also holds back operations on A.
 
-- третье ребро смотрит и на `formerDependencyKey` — удаление A не обгонит перенос (иначе сервер
-  застал бы на удаляемом счёте операцию);
-- `hasOpenOperationsAffecting(A)` видит перенос — `refreshFromServer` не затрёт локальный баланс
-  A серверным без возврата суммы, пока `PUT` не уехал;
-- застрявший перенос в прогоне удерживает и операции A.
+Dead-letter cascading excludes `formerDependencyKey`. Failure to create A does not prevent an existing transaction on C from reaching B through C → A → B. If the transaction originated on A, its `PUT` will receive `404` and enter `FAILED`. Manual retry can restore it alongside other entries.
 
-В каскад dead-letter `formerDependencyKey` намеренно **не входит**. Провал создания A не делает
-обречённым перенос с A: транзакция, которая уже есть на сервере на счёте C и уехала C → A → B,
-доедет до B. Если же транзакция создавалась на A, её `PUT` получит `404` и сам уйдёт в `FAILED`,
-а ручной повтор вернёт его вместе с остальными.
+A terminally rejected transfer no longer protects A. The server still has the transaction on A and the next `refreshFromServer` can restore its amount there while the local copy remains on B. This is the general rule that `FAILED` does not block the queue, now affecting two accounts.
 
-Если перенос отвергнут окончательно (`FAILED`), A больше не защищён. Сервер держит транзакцию
-на A, и ближайший `refreshFromServer` вернёт её сумму в баланс A, хотя локально она уже учтена
-на B. Это то же правило «`FAILED` не держит очередь», только расходятся два счёта, а не один.
+**Exceptions and stopping rules**
 
-**Исключения из правила «не блокировать»:**
+- A terminal failure moves the entry to `FAILED`. Failed creation also moves its dependents to dead letter through the same-row and predecessor edges, in one SQL statement. The cascade excludes `IN_PROGRESS` because a parallel worker owns those entries and its `scheduleRetry` could undo cancellation.
+- Rejected edits or deletes do not cascade because the server resource still exists. Otherwise a name conflict (`409`) could repeatedly cancel all transactions on an account whenever the edit is retried.
+- A blocked network due to guest mode or missing session stops the entire run. WorkManager retries cannot change the client state. Delivery resumes after sign-in.
 
-- **Терминальная ошибка** очередь не блокирует: запись уходит в `FAILED` и в выборку не попадает.
-  Если провалилось **создание**, вместе с ним в dead-letter уводятся **зависящие от него** — по
-  тем же двум рёбрам, не вся группа: ресурса на сервере нет, и они обречены. Это один SQL-запрос,
-  поэтому окна между отказом предшественника и отменой зависимых не существует. Каскад не трогает
-  записи в `IN_PROGRESS`: их отправляет параллельный прогон, и он доложит об исходе сам — иначе
-  его `scheduleRetry` отменил бы отмену.
-- Отвергнутые **правка или удаление** каскада не запускают: ресурс на сервере есть, зависящие
-  операции выполнимы. Иначе конфликт имени при переименовании счёта (`409`) отменял бы все его
-  транзакции, а ручной повтор возвращал бы ту же правку, она снова получала бы `409` и снова
-  отменяла бы транзакции — они не уехали бы никогда.
-- **Заблокированная сеть** (гость, нет сессии) останавливает прогон **целиком**: это состояние
-  клиента, а не сервера, и остальные операции упрутся в ту же стену. Временным сбоем прогона это
-  не считается: повтор работы WorkManager'ом ничего не изменит, записи уедут, когда пользователь
-  войдёт.
+#### What this fixes
 
-#### Что это чинит
-
-| Сценарий | Было | Стало |
+| Scenario | Before | Now |
 |---|---|---|
-| Создание в backoff, следом правка | `PUT` по несуществующему id → `404` → dead-letter, правка потеряна | правка ждёт создания |
-| Создание под арендой, следом удаление | `DELETE` → `404` = «успех», строка удалена локально, создание позже оставляет фантом на сервере | удаление ждёт создания |
-| Сбой одной операции, две независимые готовы | прогон вставал целиком | независимые уезжают |
-| 30 транзакций одного счёта | уезжали по одной за проход | уезжают одной пачкой следом за счётом |
-| Удаление счёта при неуехавших его транзакциях | удаление обгоняло их → `400` → транзакции в dead-letter | удаление ждёт свои транзакции |
+| Create in backoff followed by edit | `PUT` returned `404` and lost the edit | Edit waits |
+| Leased create followed by delete | `DELETE` returned `404`, removed the local row and left a phantom on the server | Delete waits |
+| One failure and two independent entries | Entire run stopped | Independent entries proceed |
+| 30 transactions on one account | One per pass | One batch after the account |
+| Account deletion with unsent transactions | Delete overtook them, causing `400` and dead letters | Delete waits |
 
-### Повторы и dead-letter
+### Retries and dead letters
 
-Пауза растёт экспоненциально с «equal jitter» (`OutboxRetryPolicy`): без размытия все устройства
-повторяли бы синхронно и добивали бы сервер пачкой. После `MAX_ATTEMPTS` неудач запись уходит в
-`FAILED`.
+`OutboxRetryPolicy` uses exponential backoff with equal jitter to avoid synchronized retries. After `MAX_ATTEMPTS` failures the entry becomes `FAILED`.
 
-Бесконечные повторы недопустимы: «отравленная» запись жгла бы батарею и держала бы очередь, а
-пользователь так и не узнал бы о проблеме. Попадание в `FAILED` пишется в `ErrorLogger` (без сумм
-в сообщении) и видно через `OutboxRepository.observeFailedCount()`; вернуть записи в строй можно
-через `retryFailed()`.
+Unlimited retries would drain the battery and hide failures. `ErrorLogger` records failures without amounts. `OutboxRepository.observeFailedCount()` exposes the count and `retryFailed()` restores entries.
 
-Тот же путь проходит и **сбой обработки** — исключение мимо сетевого вызова: снимок не разобрался
-после смены DTO, не записалась доменная строка. `OutboxEntryHandler` считает его временным:
-попытка тратится, и после исчерпания запись уходит в dead-letter. Иначе исключение оборвало бы
-прогон, запись осталась бы в `IN_PROGRESS` без потраченной попытки, после аренды снова пришла бы
-первой — и держала бы очередь вечно. В отчёт об ошибке идёт только тип исключения: в его тексте
-может оказаться кусок снимка с суммами.
+`OutboxEntryHandler` treats processing exceptions such as unreadable snapshots after DTO changes or failed local writes as transient. Each consumes an attempt. Otherwise the entry could stay `IN_PROGRESS`, return first after lease expiry and block the queue indefinitely. Report only exception types because messages may include amounts.
 
-## Как очередь уживается с чтением с сервера
+## Reading from the server with pending operations
 
-Синхронизация двусторонняя, и pull может прийти в момент, когда у записи ещё висит неотправленная
-операция. Серверная версия про эту операцию заведомо не знает, поэтому принимать её поверх нельзя:
+A pull can arrive while a local operation is unsent. The server version cannot include that change.
 
 ```kotlin
 private fun TransactionEntity.canBeOverwritten(serverUpdatedAt: String): Boolean =
     syncStatus == SyncStatus.SYNCED && TimeMapper.isAfter(serverUpdatedAt, updatedAt)
 ```
 
-К обычному last-write-wins добавлено условие «строка не ждёт отправки». Проверять очередь
-отдельным запросом не нужно: `syncStatus` меняется с ней в лок-степ — репозиторий ставит
-`PENDING_*` ровно когда кладёт операцию, отправитель ставит `SYNCED` ровно когда выполнена
-последняя из них.
+Last-write-wins requires the row to be `SYNCED`. The repository sets `PENDING_*` when enqueueing and the sender restores `SYNCED` only after the last operation. This keeps queue and row status synchronized.
 
-Точечное обновление в `getById` (репозиторий тянет одну запись с сервера в фоне) проверяет ещё и
-очередь — `OutboxDao.hasOpenOperationsAffecting`, причём дважды: до запроса и в одной транзакции с
-записью ответа. Причина — баланс счёта: запись транзакции меняет его только локально, счёт при
-этом остаётся `SYNCED`, а серверный баланс без неуехавшей транзакции затёр бы правильный. Поэтому
-для счёта учитываются и операции тех, кто назвал его предшественником.
+`getById` refreshes a single record in the background. It checks `OutboxDao.hasOpenOperationsAffecting` before the request and again inside the response transaction. A transaction can change a local balance while its account stays `SYNCED`. The account check therefore includes operations citing it as a predecessor.
 
-Вторая проверка вдобавок требует, чтобы строка не изменилась с первой: до запроса репозиторий
-запоминает её целиком и пишет ответ, только если она равна снимку. За время запроса строку мог
-изменить pull, правка пользователя (и успеть уехать) или запись операции: баланс меняется без смены
-`syncStatus` и `updatedAt`, а операция может закрыться в очереди раньше, чем придёт ответ. Ответ,
-ушедший с сервера до этого, откатил бы изменение. Сравнивать `updatedAt`, как pull, здесь нельзя:
-после `PUT` строка остаётся с меткой по часам клиента, ответ несёт метку сервера.
+The second check also compares the entire row to the pre-request snapshot. A pull, user edit or transaction could change the row during the request. Balances can change without `syncStatus` or `updatedAt` changing, and an operation may finish before a stale response arrives. Comparing `updatedAt` alone is unsafe because `PUT` leaves a client timestamp and the response carries a server timestamp.
 
-Без этого условия ломался бы не сам обмен данными (очередь хранит снимок и всё равно доотправит
-его), а то, что видит пользователь:
+The outbox would still send its snapshot, but the UI could temporarily revert an edit or expose a `PENDING_DELETE` row as `SYNCED`. Waiting preserves local changes until delivery. A later pull can then resolve the conflict.
 
-- правка **откатилась бы на экране** до серверной версии и вернулась лишь после отправки;
-- запись в `PENDING_DELETE` стала бы `SYNCED` и **вернулась бы в списки** — они скрывают именно
-  ожидающие удаления.
+## What triggers processing
 
-Дождаться отправки безопасно: после неё запись становится `SYNCED`, и ближайший pull разрешит
-конфликт уже честно.
+1. After each write `OutboxEnqueuer` schedules a run after commit.
+2. `SyncWorker` → `SyncCoordinator` → `process()` runs after pull on schedule, even if pull failed.
+3. `retryFailed()` restores dead letters and starts processing immediately.
 
-## Что запускает разбор очереди
+### Multiple passes per run
 
-1. **После каждой записи** — `OutboxEnqueuer` планирует прогон, срабатывающий после commit.
-2. **По расписанию** — `SyncWorker` → `SyncCoordinator` → `process()`. Очередь разбирается
-   **после** pull и **всегда**, даже если pull не удался: локальные изменения не должны ждать
-   отправки из-за проблем с чтением.
-3. **Вручную** — `retryFailed()` возвращает записи из dead-letter и сразу запускает прогон.
+Selection occurs once per pass. Successful delivery can unblock dependents that were absent from the batch. Repeat while the previous pass completed entries so an immediate edit need not wait for periodic sync.
 
-### Один прогон — несколько проходов
+- Never reconsider an entry already handled in this run.
+- `MAX_PASSES × BATCH_LIMIT` caps a run at 500 entries.
 
-Выборка берётся один раз на проход, а барьер не выдаёт операцию, пока не закрыт её предшественник.
-Значит успешная отправка **разблокирует** зависящие от неё операции — но в уже выбранный батч они
-не попали.
+Reaching the limit while making progress returns `false`. `SyncWorker` returns `Result.retry()` and WorkManager handles the remaining queue with backoff. This avoids limiting large offline or guest merges to 500 entries per startup or periodic sync. An empty retry costs less than an extra query for remaining entries.
 
-Поэтому прогон повторяет проход, пока предыдущий что-то закрыл. Иначе получалось бы обидное:
-пользователь создал транзакцию и тут же её поправил, создание уехало сразу, а правка ждала бы
-ближайшего фонового синка.
+### Postponed entries
 
-Две страховки от зацикливания:
+Selection excludes future `nextAttemptAt` and active leases. Previously empty results returned `true`. When `REPLACE` interrupted a retry chain, this could defer work until periodic sync, normally four hours later.
 
-- запись, о судьбе которой в этом прогоне уже решили, повторно не берётся — даже если выборка
-  вернула её снова;
-- число проходов ограничено (`MAX_PASSES`), а с ним и размер одного разбора — не больше
-  `MAX_PASSES × BATCH_LIMIT` записей (500).
+When no other retry is needed, `OutboxDao.hasDeferredEntries` checks for:
 
-Упёршись в предел, пока проходы ещё что-то закрывали, прогон возвращает `false`, как при временном
-сбое: `SyncWorker` отвечает `Result.retry()`, и остаток уезжает следующими прогонами с backoff
-WorkManager, без участия пользователя. Без этого большая очередь — после долгого офлайна или
-слияния гостя — уезжала бы по 500 записей за запуск приложения или периодический синк. Если
-последний проход забрал всё подчистую, повтор окажется пустым: это дешевле лишнего запроса на
-проверку остатка.
+- `PENDING` in backoff.
+- Any `IN_PROGRESS`. In-process runs (`OutboxEnqueuer` and `retryFailed`) do not schedule retries. A killed process cannot report completion. The tradeoff is a few brief retries during active work.
 
-### Отложенные записи
+The check uses the last selection time. Otherwise an entry becoming ready mid-send could be missed. Blocked guest or expired-session entries have `nextAttemptAt = 0` and consume no attempt. Skip this check when the network is blocked.
 
-Выборка не выдаёт `PENDING`, чей `nextAttemptAt` ещё впереди, и `IN_PROGRESS` с живой арендой,
-поэтому пустая выборка не значит, что очередь разобрана. Раньше такой прогон возвращал `true`:
-если он пришёлся на паузу записи (например, разовый синк по `REPLACE` заменил идущую цепочку
-повторов), `SyncWorker` отвечал успехом, и запись ждала периодического синка — по умолчанию 4 часа.
+WorkManager schedules retries because workers cannot choose their own delay. Sync requests set `setBackoffCriteria(EXPONENTIAL, OutboxRetryPolicy.BASE_DELAY_MILLIS)` explicitly. Tests verify alignment with the default. The nth WorkManager retry waits `30 s · 2^(n−1)`. After k failures an entry waits at most `30 s · 2^(k−1)` because equal jitter shortens the delay. A chain started by the failure therefore waits until the entry is ready. Older entries can cause up to k−1 unnecessary full pulls when a periodic task has its own counter, `REPLACE` starts a new chain on unlock or the failure occurred in-process.
 
-Теперь, когда остальное говорит «повтор не нужен», прогон спрашивает
-`OutboxDao.hasDeferredEntries` и при отложенной записи возвращает `false`. Отложенными считаются:
+## Limits and guarantees
 
-- `PENDING`, отбывающая backoff;
-- любая `IN_PROGRESS`. Её держит другой прогон, но доложит он не всегда: прогон в процессе
-  приложения (`OutboxEnqueuer`, `retryFailed`) повтор не планирует, а прогон убитого процесса не
-  доложит вовсе — запись ждёт конца аренды. Цена — несколько коротких повторов, пока живой прогон
-  заканчивает.
+- Operations absent from local storage cannot be sent.
+- Queued work survives app closure and process death during sending.
+- Delivery is at least once. [Idempotency](./idempotency.md) ensures one effect.
 
-Проверка делается на момент последней выборки, а не на конец прогона: запись, чей backoff истёк,
-пока шли отправки, в выборку уже не попала, и по текущим часам не считалась бы ни готовой, ни
-отложенной.
+Operations are not coalesced. Creation, two edits and deletion produce four requests. Personal finance volumes are small and coalescing conflicts with immutable snapshots. Categories are read-only and never enter the queue. `DatabaseCleanupManager` clears the queue at logout so one user's operations cannot run in another session.
 
-Не в счёт записи, возвращённые без попытки при заблокированной сети (гость, нет сессии): у них
-`nextAttemptAt = 0`. После такого прогона отложенные не проверяются вовсе — пока клиент не вошёл,
-повтор работы ничего не отправит.
+## Key files
 
-Повтор назначает WorkManager, а не `nextAttemptAt`: задержку повтора воркер задать не может. Чтобы
-повтор не приходил раньше срока и не гонял pull вхолостую, у запросов синка явно задан
-`setBackoffCriteria(EXPONENTIAL, OutboxRetryPolicy.BASE_DELAY_MILLIS)`. Значения совпадают с
-умолчаниями WorkManager: смысл в том, что связь закреплена и проверена тестом, а не держится на
-совпадении. Пауза WorkManager перед n-м повтором равна `30 с · 2^(n−1)`, а пауза записи после k-й
-неудачи — не больше `30 с · 2^(k−1)` (equal jitter её только укорачивает). В цепочке, начатой
-сбоем записи, повтор приходит не раньше, чем она готова. Если запись старше цепочки (периодическая
-задача со своим счётчиком, разовый синк по `REPLACE` на разблокировке, сбой в прогоне внутри
-процесса), бывает до k−1 холостых прогонов с полным pull, но не больше: пауза WorkManager
-удваивается.
-
-## Границы и гарантии
-
-Что гарантируется:
-
-- операция, которой нет в локальной базе, никогда не уйдёт на сервер;
-- операция, попавшая в очередь, не потеряется — ни при закрытии приложения, ни при убийстве
-  процесса во время отправки;
-- доставка «хотя бы раз», а единственность эффекта обеспечивает идемпотентность
-  ([idempotency.md](./idempotency.md)).
-
-Что важно знать:
-
-- **дубли операций не схлопываются.** Создать → дважды поправить → удалить даст четыре запроса
-  вместо нуля. Это корректно, но расточительно; коалесинг сознательно не делали — для личных
-  финансов объёмы малы, а схлопывание конфликтует с идеей неизменяемого снимка.
-- **категории в очередь не попадают** — они приходят с сервера только на чтение.
-- **очередь чистится при выходе из аккаунта** (`DatabaseCleanupManager`): отправлять операции
-  прежнего пользователя под новой сессией нельзя.
-
-## Ключевые файлы
-
-| Файл | Роль |
+| File | Role |
 |---|---|
-| `core/database/.../entity/OutboxEntryEntity.kt` | строка очереди |
-| `core/database/.../model/OutboxStatus.kt` | жизненный цикл записи |
-| `core/database/.../dao/OutboxDao.kt` | выборка готовых (с учётом backoff и аренды), переходы статусов |
-| `core/data/.../outbox/OutboxEnqueuer.kt` | постановка в очередь + планирование прогона |
-| `core/data/.../outbox/OutboxProcessor.kt` | порядок, захват, проходы |
-| `core/data/.../outbox/OutboxEntryHandler.kt` | исход одной записи: повторы, dead-letter, атомарное подтверждение |
-| `core/data/.../outbox/impl/TransactionOutboxSender.kt`, `AccountOutboxSender.kt` | отправка и описание локальной записи |
-| `core/data/.../outbox/impl/OutboxConfirmation.kt` | статус и `serverId` строки после подтверждения |
-| `core/data/.../outbox/OutboxLocalEffect.kt` | описание локальной записи, применяемое в транзакции |
-| `core/data/.../outbox/OutboxCallOutcome.kt` | классификация HTTP-ответа |
-| `core/data/.../outbox/OutboxRetryPolicy.kt` | backoff и предел попыток |
-| `core/data/.../repository/OutboxRepositoryImpl.kt` | счётчик застрявших + ручной повтор |
-| `sync/.../worker/SyncCoordinatorImpl.kt` | запуск разбора очереди после pull |
+| `core/database/.../entity/OutboxEntryEntity.kt` | Queue row |
+| `core/database/.../model/OutboxStatus.kt` | Lifecycle |
+| `core/database/.../dao/OutboxDao.kt` | Readiness, backoff, leases and transitions |
+| `core/data/.../outbox/OutboxEnqueuer.kt` | Enqueue and schedule |
+| `core/data/.../outbox/OutboxProcessor.kt` | Order, claims and passes |
+| `core/data/.../outbox/OutboxEntryHandler.kt` | Retries, dead letters and atomic acknowledgement |
+| `core/data/.../outbox/impl/TransactionOutboxSender.kt`, `AccountOutboxSender.kt` | Send and describe local writes |
+| `core/data/.../outbox/impl/OutboxConfirmation.kt` | Status and serverId after confirmation |
+| `core/data/.../outbox/OutboxLocalEffect.kt` | Local effect applied in a transaction |
+| `core/data/.../outbox/OutboxCallOutcome.kt` | HTTP classification |
+| `core/data/.../outbox/OutboxRetryPolicy.kt` | Backoff and attempt limit |
+| `core/data/.../repository/OutboxRepositoryImpl.kt` | Failure count and manual retry |
+| `sync/.../worker/SyncCoordinatorImpl.kt` | Process after pull |

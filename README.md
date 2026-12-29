@@ -33,15 +33,17 @@ Choose guest mode, create an account with a zero balance, add RUB 1,000 in incom
 
 ## Screenshots
 
+The offline demo uses sample transactions. The category names in these screenshots were translated into English for the examples.
+
 <p align="center">
-  <img src="docs/screens/expenses.jpeg" width="30%" alt="Expenses today">
-  <img src="docs/screens/income.jpeg" width="30%" alt="Income">
-  <img src="docs/screens/accounts.jpeg" width="30%" alt="My accounts">
+  <img src="docs/screens/en/expenses.png" width="30%" alt="Expense history">
+  <img src="docs/screens/en/income.png" width="30%" alt="Income history">
+  <img src="docs/screens/en/accounts.png" width="30%" alt="My accounts">
 </p>
 <p align="center">
-  <img src="docs/screens/analytics.jpeg" width="30%" alt="Analytics">
-  <img src="docs/screens/category.jpeg" width="30%" alt="Categories">
-  <img src="docs/screens/settings.jpeg" width="30%" alt="Settings">
+  <img src="docs/screens/en/analytics.png" width="30%" alt="Analytics">
+  <img src="docs/screens/en/category.png" width="30%" alt="Categories">
+  <img src="docs/screens/en/settings.png" width="30%" alt="Settings">
 </p>
 
 Every screen and every `@Preview` of the app is also rendered by CI into a
@@ -184,8 +186,7 @@ Markdown skips the code jobs. Details: [docs/ci-cd.md](docs/ci-cd.md).
 **[Developing with ChatGPT and Codex](docs/chatgpt.md)** · [Русский](docs/chatgpt.ru.md)
 — set up a checkout, take an FM issue, verify changes and review a PR.
 
-Design docs live in [`docs/`](docs/README.md) and are written in **Russian**, the project's working
-language. Start with [architecture](docs/architecture.md), [synchronization](docs/synchronization.md)
+Design docs live in [`docs/`](docs/README.md) in both languages. Start with [architecture](docs/architecture.md), [synchronization](docs/synchronization.md)
 and [CI/CD](docs/ci-cd.md).
 
 ## Roadmap

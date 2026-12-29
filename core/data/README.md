@@ -1,63 +1,42 @@
 # `:core:data`
 
-При наличии файла базы без набора ключей `LocalDataVault` сохраняет файл и возвращает `KeyLost`. См. [ограничения обновления](../../docs/bd.md).
+**English** · [Русский](README.ru.md)
 
 ## Responsibility
 
-Слой управления данными приложения: реализации репозиториев (`core:domain`), локальные и
-удалённые data sources, маппинг Entity/DTO ↔ Domain, sync-менеджеры (pull с сервера,
-last-write-wins), очередь исходящих операций и транзакционный механизм.
+The data layer implements repositories from `core:domain`, local and remote sources, Entity/DTO ↔ Domain mapping, pull synchronization with last-write-wins, the outbox and transactions.
 
-`safeApiCall` и `safeDbCall` пробрасывают `CancellationException` без записи в `ErrorLogger`.
-Обработка остальных исключений и их преобразование в доменные ошибки сохраняются.
+When a database file exists without a keyset, `LocalDataVault` preserves it and returns `KeyLost`. See [upgrade limits](../../docs/bd.md).
 
-## Направления синхронизации
+`safeApiCall` and `safeDbCall` propagate `CancellationException` without logging to `ErrorLogger`. Other exceptions still map to domain errors.
 
-Два направления разделены: **с сервера** — sync-менеджеры (`sync/`), **на сервер** — очередь
-исходящих операций (`outbox/`). Репозитории не ходят в сеть при записи: они кладут операцию в
-очередь той же транзакцией, что и сами данные, а `OutboxProcessor` отправляет её с повторами и
-dead-letter. Дизайн — [docs/outbox.md](../../docs/outbox.md), гарантии от дублей —
-[docs/idempotency.md](../../docs/idempotency.md).
+## Synchronization directions
 
-Pull счетов и транзакций сериализован: параллельные слияния «прочитал → вставил» кладут одну
-серверную запись дважды. Транзакции при этом не пропускают второй вызов (у вызовов разные
-периоды), а ждут общий лок слияния. Подробности — [docs/synchronization.md](../../docs/synchronization.md).
+Pull managers (`sync/`) fetch server data. Repositories queue writes in `outbox/` in the same transaction as the data change. `OutboxProcessor` handles sending, retries and dead letters. See [outbox](../../docs/outbox.md) and [idempotency](../../docs/idempotency.md).
 
-## Transactions & post-commit sync
+Account and transaction pulls serialize merges to prevent concurrent read-then-insert operations duplicating a server row. Transaction pulls wait for a shared merge lock because requests may cover different periods. See [synchronization](../../docs/synchronization.md).
 
-Составные локальные операции выполняются атомарно через `TransactionRunner`
-(`RoomTransactionRunner` + `rollbackOnError()`). Сетевые пуши, инициированные внутри
-транзакции, откладываются до успешного commit и отбрасываются при rollback —
-см. [docs/post-commit-sync.md](../../docs/post-commit-sync.md). В suspend-методах
-репозиториев для запуска фонового синка после записи используйте
-`AppCoroutineContext.launchSync`, а не `launch`.
+## Transactions and post-commit sync
 
-## Ключи базы и доступ к данным
+`TransactionRunner` (`RoomTransactionRunner` and `rollbackOnError()`) makes multi-step local operations atomic. Network writes triggered inside a transaction wait for commit and are discarded on rollback. Use `AppCoroutineContext.launchSync` instead of `launch` in suspend repository methods. See [post-commit sync](../../docs/post-commit-sync.md).
 
-Пакет `vault/` связывает ключи (`:core:security`) с базой (`:core:database`):
+## Database keys and access
 
-- `LocalDataVault` — первый запуск (новый DEK, уровень L1), открытие базы, запирание уровня PIN,
-  крипто-стирание; `PinUnlocker` — разблокировка по PIN с учётом попыток; `BiometricVault` —
-  биометрическая копия ключа; `ProtectionLevelSwitcher` — смена уровня и PIN;
-- `VaultCore` — общая очередь операций с ключами, состояние `LocalDataState`, поколение данных
-  (растёт при каждом стирании) и протокол смены набора ключей (проверить → записать атомарно →
-  удалить старые ключи Keystore);
-- `CryptoShredCleanupManager` — выход из аккаунта стирает ключ и файл базы, а не строки;
-- репозитории `LocalDataAccessRepositoryImpl` (стирание с выходом из аккаунта, восстановление) и
-  `DataProtectionRepositoryImpl` (досылка outbox перед уровнем PIN).
+`vault/` connects `:core:security` keys to `:core:database`.
 
-Источники данных и `RoomTransactionRunner` берут базу через `DatabaseHolder` на каждый вызов;
-холдер предоставляет `LocalDataModule`. Pull-менеджеры, `CategoryRepositoryImpl.getByType` и
-`OutboxProcessor` привязаны к нынешним данным (`DataGenerationGuard`): ответ, пришедший после
-выхода с очисткой, в новую базу не пишется.
-Дизайн — [docs/encryption.md](../../docs/encryption.md).
+- `LocalDataVault` handles first launch (new DEK, L1), opening, PIN locking and crypto-erasure. `PinUnlocker` counts attempts. `BiometricVault` stores the biometric copy. `ProtectionLevelSwitcher` changes the level and PIN.
+- `VaultCore` serializes key operations, manages `LocalDataState` and data generation (incremented on each wipe), and replaces keysets by verifying, writing atomically and deleting old Keystore keys.
+- `CryptoShredCleanupManager` erases the key and database file during sign-out instead of deleting rows.
+- `LocalDataAccessRepositoryImpl` supports recovery and wipe with sign-out. `DataProtectionRepositoryImpl` drains the outbox before switching to PIN.
 
-## Черновики форм
+Data sources and `RoomTransactionRunner` obtain the database for each call through `DatabaseHolder` from `LocalDataModule`. Pull managers, `CategoryRepositoryImpl.getByType` and `OutboxProcessor` use `DataGenerationGuard` to keep late responses out of a new database after sign-out and wipe. See [encryption](../../docs/encryption.md).
 
-`FormDraftRepositoryImpl` хранит ввод через `DatabaseHolder` в SQLCipher.
-Маппер сохраняет валюту денежного ввода отдельно от выбранной валюты счёта.
-`TransactionRunner` фиксирует изменение записи и замену её черновика меткой завершения одной
-транзакцией. Подробнее в [описании черновиков](../../docs/form-drafts.md).
+## Form drafts
+
+`FormDraftRepositoryImpl` stores input in SQLCipher through `DatabaseHolder`.
+The mapper stores the input currency separately from the selected account currency.
+`TransactionRunner` updates the record and replaces its draft with a completion marker
+in a single transaction. See [form drafts](../../docs/form-drafts.md).
 
 ## Module dependency graph
 
@@ -81,6 +60,6 @@ graph TB
     classDef android-library fill: #9BF6FF, stroke: #000, stroke-width: 2px, color: #000;
 ```
 
-## Офлайн-демо
+## Offline demo
 
-В офлайн-демо чтение остаётся локальным, операции не попадают в Outbox. Публичный пакет принимает только USD при записи счёта или операции.
+Offline demo reads stay local and operations bypass the outbox. The public package accepts only USD when saving an account or transaction.

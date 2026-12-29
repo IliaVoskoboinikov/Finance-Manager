@@ -3,6 +3,8 @@ name: new-module
 description: Scaffold a new Gradle module in Finance-Manager following the project's module-rules — a feature (:api + :impl with FeatureApi wiring) or a core:* library. Use when the user asks to create/add a new module, feature, or core library.
 ---
 
+**English** · [Русский](SKILL.ru.md)
+
 # Scaffold a new module
 
 Create a new module that conforms to `docs/agents/module-rules.md`. Never invent an
@@ -53,8 +55,7 @@ import soft.divan.financemanager.core.featureapi.FeatureApi
 interface <Name>FeatureApi : FeatureApi
 ```
 
-**`<Name>Key.kt`** — публичный контракт навигации фичи (Navigation 3). Аргументы экрана —
-поля ключа, а не строки маршрута:
+**`<Name>Key.kt`** — the feature's public navigation contract (Navigation 3). Pass screen arguments as key fields instead of route strings:
 ```kotlin
 package soft.divan.financemanager.feature.<pkg>.api
 
@@ -65,7 +66,7 @@ import kotlinx.serialization.Serializable
 @Serializable
 data object <Name>Key : NavKey     // или data class <Name>Key(val id: String) : NavKey
 ```
-`@Serializable` обязателен: по нему back stack переживает смерть процесса.
+`@Serializable` is required to restore the back stack after process death.
 
 **impl/build.gradle.kts** (add only the `core:*` / other-feature `:api` deps actually used)
 ```kotlin
@@ -84,9 +85,8 @@ Note: type-safe accessors camel-case dashes — `my-goals` → `projects.feature
 **`<Name>FeatureImpl.kt`** — implements `<Name>FeatureApi`, `@Inject constructor()`, and
 `registerEntries(scope, navigator, modifier) { scope.entry<<Name>Key> { ... } }`
 (see `feature/account/impl/.../navigation/AccountFeatureImpl.kt`).
-Регистрируй только свои ключи: переход к соседней фиче — `navigator.goTo(OtherKey)`,
-возврат — `navigator.back(from = key)` из `scope.entry<<Name>Key> { key -> … }`. Один и тот же
-ключ нельзя зарегистрировать дважды.
+Register only your own keys. Navigate to another feature with `navigator.goTo(OtherKey)`,
+return with `navigator.back(from = key)` from `scope.entry<<Name>Key> { key -> … }`. Register each key only once.
 
 **`<Name>BinderModule.kt`**
 ```kotlin
@@ -114,8 +114,7 @@ If the feature owns a screen wired into the app graph, add a binding to
     @IntoSet
     fun bind<Name>Feature(impl: <Name>FeatureApi): FeatureApi
 ```
-Без этой привязки экраны фичи не попадут в `entryProvider`, и переход на её ключ упадёт
-в рантайме. Вкладка нижней навигации дополнительно добавляется в
+Without this binding the screens are absent from `entryProvider` and navigation fails at runtime. Also register a bottom navigation tab in
 `app/.../presenter/navigation/ScreenBottom.kt`.
 
 ## 3. Core module layout
@@ -141,13 +140,15 @@ include(":feature:<name>:impl")
 // For a core library instead: include(":core:<name>")
 ```
 
-## 5. README.md (mandatory per module)
+## 5. Module documentation
 
-Every module needs one. Minimum:
+Create README.md in English and README.ru.md in Russian, with reciprocal links. Minimum English structure:
 ```markdown
 # `:feature:<name>:api`
 
-## Назначение
+**English** · [Русский](README.ru.md)
+
+## Responsibility
 
 <one line: what this module is for>
 

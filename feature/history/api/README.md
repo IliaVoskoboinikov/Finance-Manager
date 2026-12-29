@@ -1,8 +1,10 @@
 # `:feature:history:api`
 
+**English** · [Русский](README.ru.md)
+
 ## Responsibility
 
-Предоставление API для истории транзакций пользователя.
+Public API for transaction history.
 
 ## Module dependency graph
 

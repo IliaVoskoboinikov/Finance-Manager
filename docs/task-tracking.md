@@ -1,230 +1,180 @@
-# Доска задач
+# Task board
 
-Задачи **Finance Manager** живут в одном месте — на [GitHub Projects-доске](https://github.com/users/IliaVoskoboinikov/projects/5).
-Это Personal Kanban для одного разработчика: четыре колонки, приоритет на каждой карточке и
-минимум ручной работы — статусы двигаются по веткам и PR. Документ описывает модель (статусы,
-приоритеты, лейблы), ключ задачи и имена веток, автоматизации и то, что нужно повторить руками,
-если доску придётся пересоздать.
+**English** · [Русский](task-tracking.ru.md)
 
-Документация описывает, **как устроено и почему**, а не что ещё предстоит сделать: список
-задач — только на доске.
+Finance Manager uses a [GitHub Projects board](https://github.com/users/IliaVoskoboinikov/projects/5) for personal Kanban. Four columns track work, every card has a priority and branches and PRs trigger status changes. This guide describes the workflow and how to recreate the board. The board contains the task list.
 
-## Жизненный цикл карточки
+## Card lifecycle
 
 ```mermaid
 flowchart LR
-    new([issue создан]) -->|auto-add| B[Backlog]
-    B -->|"push ветки feature/FM-N-…"| P[In Progress]
-    P -->|"PR открыт"| R[In Review]
-    R -->|PR закрыт без мержа| P
-    R -->|"merge + Closes #N<br/>→ issue закрыт"| D[Done]
-    D -->|issue переоткрыт| B
-    D -->|через 14 дней| A[(архив)]
+    new([issue created]) -->|auto-add| B[Backlog]
+    B -->|"push branch feature/FM-N-…"| P[In Progress]
+    P -->|"PR opened"| R[In Review]
+    R -->|PR closed without merge| P
+    R -->|"merge + Closes #N<br/>→ issue closed"| D[Done]
+    D -->|issue reopened| B
+    D -->|after 14 days| A[(archive)]
 ```
 
-На доску попадают только issues. PR отдельной карточкой не становится: когда к issue привязан
-PR, переезжает сама задача.
+Only issues appear on the board. A linked PR moves the issue itself.
 
-## Статусы
+## Statuses
 
-| Статус | Что значит | Как карточка туда попадает |
-| :--- | :--- | :--- |
-| Backlog | задача заведена, работа не начата | сама, при создании или переоткрытии issue |
-| In Progress | работа идёт, есть ветка | push ветки `feature/FM-N-…` или старт работы агентом; PR, закрытый без мержа или переведённый в черновик, возвращает сюда |
-| In Review | открыт PR (не черновик), идут CI и ревью | автоматика по PR |
-| Done | issue закрыт | `Closes #N` при мерже закрывает issue, встроенное правило переводит в Done |
+| Status | Meaning | Trigger |
+|---|---|---|
+| Backlog | Work has not started | Issue creation or reopening |
+| In Progress | Work has started and a branch exists | First push to `feature/FM-N-…`, agent starts work, PR closes without merge or becomes a draft |
+| In Review | An open, ready PR is undergoing CI and review | PR automation |
+| Done | Issue closed | `Closes #N` closes the issue on merge and the built-in workflow moves the card |
 
-Жёсткого лимита на колонки нет. Ориентир — не больше двух задач в работе одновременно: чем
-меньше начатого, тем быстрее закрывается начатое. Эпики в этот счёт не входят.
+There is no hard limit. Aim for at most two tasks in progress, excluding epics. Return paused work to Backlog.
 
-Карточку, брошенную на полпути, возвращаем в Backlog, а не оставляем в In Progress.
+## Priority
 
-## Приоритет
+`Priority` is a project field that sorts Backlog with the next task first.
 
-Приоритет — поле проекта `Priority`, а не лейбл: по нему сортируется доска, и в колонке
-Backlog следующая задача всегда сверху.
+| Priority | Meaning |
+|---|---|
+| P0 | Current data loss, corruption, security issue or failing `master`. Start here. |
+| P1 | Required before v1.0 or a noticeable bug |
+| P2 | Improvement, tech debt or minor bug |
+| P3 | Ideas and optional improvements |
+| Empty | Awaiting weekly triage |
 
-| Priority | Что значит |
+## Labels
+
+| Group | Labels | Rule |
+|---|---|---|
+| Type | `bug`, `enhancement`, `tech-debt`, `documentation` | Exactly one |
+| Area | `area:architecture`, `area:navigation`, `area:ui`, `area:data`, `area:sync`, `area:auth`, `area:security`, `area:notifications`, `area:ci`, `area:testing`, `area:release` | One or more |
+| Flags | `blocked`, `needs-backend`, `needs-decision`, `epic`, `ci-failure` | As applicable |
+| Off board | `dependencies` | Renovate only |
+
+- `blocked` means work cannot proceed. Describe the blocker and add a “blocked by” dependency if another task blocks it.
+- `needs-backend` means the issue requires server changes. Include «Что нужно от бэкенда» in that issue. Always pair the label and section. Keep the work on one card.
+- `needs-decision` requires the owner's decision. Agents must wait.
+- `epic` tracks sub-issues and progress on the parent.
+- Only automation assigns `ci-failure` for a failing `master`.
+
+## Issue keys, branches and commits
+
+`FM-<issue number>` identifies a task. Repository autolinks turn `FM-42` into a link to #42 in commits, PRs and comments.
+
+| Item | Format | Example |
+|---|---|---|
+| Branch | `feature/FM-<number>-<snake_case_name>` in Latin characters | `feature/FM-42-fix_navigation` |
+| Commit | Conventional Commits with the key last, at most 72 characters to avoid PR title truncation | `fix(navigation): починить возврат с экрана счёта (FM-42)` |
+| PR | `Closes #42` in the description | — |
+
+Renovate (`renovate/…`), releases (`releases/…`) and tests (`tests/…`) use separate patterns.
+
+## Epics and milestones
+
+An epic is an issue with `epic` and sub-issues for a multi-step outcome. Group topics with `area:*`. Milestone `v1.0 — Google Play` tracks release requirements on the milestone page.
+
+## Card format
+
+Issue forms and agent-created cards use the same sections. Write the title as a Russian imperative without a prefix, e.g. «Починить балансы при смене счёта в редактировании операции».
+
+| Type | Sections |
 | :--- | :--- |
-| P0 | сломано сейчас: теряются или портятся данные и деньги, дыра в безопасности, красный `master`. Берётся первым |
-| P1 | нужно до релиза v1.0 или заметный баг |
-| P2 | улучшение, техдолг, некритичный баг |
-| P3 | когда-нибудь: идеи и nice-to-have |
-| пусто | не разобрано; разбирается раз в неделю |
+| Bug | Что происходит · Как воспроизвести · Ожидание · Где в коде · Что нужно от бэкенда · Источник |
+| Feature, tech debt, epic | Зачем · Что сделать · Готово, когда · Затронутые модули · Вне задачи · Что нужно от бэкенда · Источник |
 
-## Лейблы
+«Источник» identifies the source, e.g. FM-57, audit C3 or CI failure.
 
-| Группа | Лейблы | Правило |
-| :--- | :--- | :--- |
-| Тип | `bug`, `enhancement`, `tech-debt`, `documentation` | ровно один |
-| Область | `area:architecture`, `area:navigation`, `area:ui`, `area:data`, `area:sync`, `area:auth`, `area:security`, `area:notifications`, `area:ci`, `area:testing`, `area:release` | одна или несколько |
-| Флаги | `blocked`, `needs-backend`, `needs-decision`, `epic`, `ci-failure` | по ситуации |
-| Вне доски | `dependencies` | только Renovate; такие issues на доску не попадают |
+For `needs-backend`, «Что нужно от бэкенда» must specify endpoints, fields, request and response formats, status codes and data changes so the server work can be implemented from that section alone.
 
-- `blocked` — работу нельзя начать или продолжить; блокер указан в описании. Если блокирует
-  другая задача, дополнительно ставится штатная связь «blocked by».
-- `needs-backend` — для задачи нужны изменения на бэкенде. Отдельных карточек для бэкенда
-  не заводим: лейбл ставится на ту задачу, которой нужен сервер, а в её описании есть раздел
-  «Что нужно от бэкенда». Лейбл и раздел всегда идут вместе.
-- `needs-decision` — нужно решение владельца проекта. AI-агент такие карточки сам не берёт.
-- `epic` — крупная задача; её части — sub-issues, прогресс виден на карточке.
-- `ci-failure` — ставит только автоматика при красном `master`.
+## Automation
 
-## Ключ задачи, ветки и коммиты
+| Workflow | Result | Location |
+|---|---|---|
+| Auto-add | Adds open issues without `dependencies` (`is:issue is:open -label:dependencies`) | Built-in |
+| Item added / reopened | Status = Backlog | Built-in |
+| Item closed, PR merged | Status = Done | Built-in |
+| Auto-close issue | Moving to Done closes the issue | Built-in |
+| Auto-archive | Archives closed items after two weeks (`is:closed updated:<@today-2w`) | Built-in |
+| Auto-add sub-issues | Adds epic children | Built-in |
+| Branch → In Progress | First push to `feature/FM-N-…` moves only Backlog items | `board.yml` |
+| PR status and `Closes #N` | Ready PR → In Review. Draft or closed without merge → In Progress. Adds missing `Closes #N`. Reports mismatched branch names in the job summary. | `board.yml` |
+| Digest | Monday Telegram report of active tasks (⏳ for a week without movement), reviews and tasks completed in the past seven days. Excludes `NOT_PLANNED`, duplicates and Backlog. Uses dates because GitHub masks values matching secrets. | `board.yml` |
+| Failing `master` | Creates a P1 issue with `bug` and `ci-failure`. Repeated failures add comments. A successful run of the same workflow closes it. Only the newest run matters. | `ci-failure.yml` |
+| PR link | CodeRabbit checks whether the PR closes the related issue | `.coderabbit.yaml` |
 
-Ключ задачи — `FM-<номер issue>`. Автоссылка репозитория превращает `FM-42` в ссылку на
-issue #42 в коммитах, PR и комментариях.
+The PR template supplies `Closes #` and a CodeRabbit summary placeholder. CI (`navCheck` and Kover) and CodeRabbit (`custom_checks` and `path_instructions`) replace manual checklists.
 
-| Что | Формат | Пример |
-| :--- | :--- | :--- |
-| Ветка | `feature/FM-<номер>-<понятное_имя>` латиницей в snake_case: ветки задач, как и остальные, живут в `feature/`, а не в корне | `feature/FM-42-fix_navigation` |
-| Коммит | Conventional Commits, ключ в конце заголовка, не длиннее 72 символов: длиннее GitHub обрежет, когда сделает из заголовка название PR | `fix(navigation): починить возврат с экрана счёта (FM-42)` |
-| PR | строка `Closes #42` в описании | — |
-
-Ветки Renovate (`renovate/…`), релизные (`releases/…`) и тестовые (`tests/…`) в схему не
-входят.
-
-## Эпики и milestone
-
-- **Эпик** — issue с лейблом `epic` и sub-issues. Нужен для многошаговых результатов
-  («Перенести бэклог на доску»), а не для группировки по темам: тема — это `area:*`.
-- **Milestone `v1.0 — Google Play`** — всё, что обязано быть сделано до первого релиза.
-  Прогресс релиза — на странице milestone, отдельного представления на доске нет.
-
-## Шаблон карточки
-
-Одни и те же разделы в формах issue и в карточках, которые заводит агент. Заголовок — действие
-по-русски, без префикса: «Починить балансы при смене счёта в редактировании операции».
-
-| Тип | Разделы |
-| :--- | :--- |
-| Баг | Что происходит · Как воспроизвести · Ожидание · Где в коде · Что нужно от бэкенда · Источник |
-| Фича, техдолг, эпик | Зачем · Что сделать · Готово, когда · Затронутые модули · Вне задачи · Что нужно от бэкенда · Источник |
-
-«Источник» — откуда взялась задача: «найдено при работе над FM-57», «аудит C3», «сбой CI».
-
-«Что нужно от бэкенда» — только у задач с `needs-backend`: какие ручки, поля и поведение
-сервера нужны, чтобы эту задачу закрыть. Пишется так, чтобы по разделу можно было сделать
-серверную часть, не читая остальное: формат запроса и ответа, коды ответов, что меняется в
-данных. У задач без сервера раздела нет.
-
-## Автоматизации
-
-| Автоматизация | Что делает | Где |
-| :--- | :--- | :--- |
-| Auto-add | issue без лейбла `dependencies` попадает на доску (`is:issue is:open -label:dependencies`) | встроенная, UI |
-| Item added / reopened | Status = Backlog | встроенная, UI |
-| Item closed, PR merged | Status = Done | встроенная, UI |
-| Auto-close issue | перенос карточки в Done закрывает issue | встроенная, UI |
-| Auto-archive | закрытые карточки без движения две недели уходят в архив (`is:closed updated:<@today-2w`) | встроенная, UI |
-| Auto-add sub-issues | подзадачи эпика попадают на доску | встроенная, UI |
-| Ветка → In Progress | первый push ветки `feature/FM-N-…` переводит задачу из Backlog; задачу в другом статусе не трогает | `board.yml` |
-| PR → статус и `Closes #N` | открытый PR — In Review; черновик или PR, закрытый без мержа, — In Progress; в описание PR дописывается `Closes #N`, если его нет. PR из ветки не по схеме получает замечание в сводке джобы | `board.yml` |
-| Дайджест | отчёт о неделе в Telegram по понедельникам: что в работе (с пометкой ⏳, если статус не менялся неделю и дольше), что на ревью и что сделано — задачи, закрытые за 7 дней как выполненные (`NOT_PLANNED` и дубли не считаются). Бэклог в сводку не входит. Период в заголовке — даты, а не номер недели: GitHub маскирует в логе совпадения со значениями секретов | `board.yml` |
-| Красный `master` | issue с лейблами `bug` и `ci-failure` и приоритетом P1; повторное падение — комментарий; зелёный прогон того же workflow закрывает issue. Решает только самый свежий прогон workflow на `master`: поздно завершившийся старый прогон issue не трогает | `ci-failure.yml` |
-| Связь PR и задачи | CodeRabbit проверяет, закрывает ли PR связанный issue | `.coderabbit.yaml` |
-
-Дополнительно шаблон PR подставляет `Closes #` и место под сводку CodeRabbit. Ручного чек-листа
-в нём нет: всё, что он перечислял, проверяют CI (`navCheck`, покрытие Kover) и CodeRabbit
-(`custom_checks` и `path_instructions` в `.coderabbit.yaml`).
-
-Логика `board.yml` и `ci-failure.yml` живёт в скриптах `.github/scripts/` (stdlib Python и `gh`),
-поэтому её можно запускать и локально, а флаг `--dry-run` показывает изменения, не внося их:
+The workflows use Python standard library and `gh` scripts under `.github/scripts/`. Use `--dry-run` to preview changes locally.
 
 ```bash
 python3 .github/scripts/board.py digest
 python3 .github/scripts/board.py --dry-run move "In Progress" --issue 42 --only-from Backlog
-python3 .github/scripts/ci_failure.py --dry-run --run-id <id прогона на master>
+python3 .github/scripts/ci_failure.py --dry-run --run-id <RUN_ID>
 python3 -m unittest discover -s .github/scripts -p 'test_*.py'
 ```
 
-Операции с доской идут с секретом `PROJECT_TOKEN`, остальное — с токеном Actions и минимальными
-правами. Для сводки в Telegram используются `TG_TOKEN` и `TG_CHAT_BUILD`; отдельную тему чата
-задаёт необязательный `TG_THREAD_BOARD`.
+Board operations use `PROJECT_TOKEN`. Other operations use the Actions token with minimal permissions. Telegram uses `TG_TOKEN` and `TG_CHAT_BUILD` with optional `TG_THREAD_BOARD`.
 
-## Еженедельный разбор
+## Weekly review
 
-Раз в неделю, минут пятнадцать, по фильтрам самой доски (сводка в Telegram бэклог не
-показывает):
+Spend around 15 minutes using board filters. Telegram excludes Backlog.
 
-1. Карточки без приоритета: фильтр `no:priority` — проставить Priority и `area:*`.
-2. Карточки с `blocked`, `needs-backend`, `needs-decision`: что-то изменилось?
-3. Всё, что висит в In Progress без движения, — вернуть в Backlog или довести.
+1. Use `no:priority` to assign Priority and `area:*`.
+2. Review `blocked`, `needs-backend` and `needs-decision`.
+3. Finish stalled work or return it to Backlog.
 
-## Настройка доски
+## Board setup
 
-Представления, встроенные workflows и сортировка через API не настраиваются, поэтому при
-пересоздании доски их нужно повторить руками.
+Recreate views, workflows and sorting manually.
 
-- **Поля:** `Status` с вариантами Backlog / In Progress / In Review / Done, `Priority` с
-  вариантами P0–P3. Описания у вариантов не заполняем.
-- **Представление:** одно, `Board`: колонки по Status, карточки отсортированы по Priority по
-  возрастанию, на карточке видны Priority, лейблы, прогресс подзадач и связанные PR.
-- **Workflows** (меню доски → Workflows): включены все, кроме «Code changes requested»,
-  «Code review approved» и «Pull request linked to issue».
-  - Item added to project и Item reopened → Status = Backlog.
-  - Item closed и Pull request merged → Status = Done.
-  - Auto-close issue: при Status = Done закрыть issue.
-  - Auto-add to project: репозиторий `Finance-Manager`, фильтр
-    `is:issue is:open -label:dependencies`.
-  - Auto-archive items: фильтр `is:closed updated:<@today-2w`.
+- Fields `Status` (Backlog, In Progress, In Review, Done) and `Priority` (P0–P3). Leave option descriptions empty.
+- One Board view grouped by Status and sorted by ascending Priority. Show priority, labels, sub-issue progress and linked PRs.
+- Enable built-in workflows except Code changes requested, Code review approved and Pull request linked to issue.
+  - Item added to project and Item reopened → Backlog.
+  - Item closed and Pull request merged → Done.
+  - Auto-close issue on Done.
+  - Auto-add from `Finance-Manager` with `is:issue is:open -label:dependencies`.
+  - Auto-archive with `is:closed updated:<@today-2w`.
 
-Названия и описания колонок правим только в интерфейсе. После замены вариантов Status через API
-встроенные workflows остаются без значений и перестают работать.
+Edit columns and descriptions in the UI. Replacing Status options via the API breaks built-in workflows.
 
-## Решения и почему
+## Decisions and rationale
 
-- **Personal Kanban, а не Scrum.** Спринты, оценки и роли нужны, чтобы синхронизировать людей;
-  разработчик один, поэтому хватает потока задач и приоритета.
-- **Одно представление.** Остальные срезы — фильтры в строке поиска (`label:bug`,
-  `label:blocked`, `milestone:"v1.0 — Google Play"`); отдельные вкладки дублировали бы доску.
-- **Приоритет — поле, а не лейбл.** Поле можно сортировать и показывать на карточке.
-- **PR не карточки.** Иначе одна задача занимала бы две карточки; статус задачи определяется
-  состоянием её PR.
-- **Ключ `projects:` в формах issue не используется.** Добавление на доску делает Auto-add —
-  одно правило вместо двух.
-- **Для автоматизаций нужен PAT, а не `GITHUB_TOKEN`.** Токен Actions не может менять доски
-  пользователя; у fine-grained токенов доступ к доскам есть только у организаций.
+- Personal Kanban suits one developer without sprint coordination.
+- One view with filters such as `label:bug`, `label:blocked` and `milestone:"v1.0 — Google Play"` avoids duplicate views.
+- Priority is a sortable field visible on cards.
+- PRs update issues instead of creating duplicate cards.
+- Auto-add replaces `projects:` in issue forms.
+- A PAT is required because `GITHUB_TOKEN` cannot change personal boards. Fine-grained project access is limited to organizations.
 
-## Ограничения
+## Limitations
 
-- Токен автоматизаций (секрет `PROJECT_TOKEN`, classic PAT со scope `project`) истекает;
-  срок действия стоит отслеживать. Когда он истечёт, карточки перестанут двигаться
-  автоматически, а дайджест перестанет приходить.
-- Бесплатный план: одно правило Auto-add на доску. Репозиторий бэкенда подключить нельзя, да и
-  прав на него нет.
-- Репозиторий публичный: карточки видны всем, включая находки по безопасности.
-- Формы issue и шаблон PR начинают действовать только после попадания в `master`. То же верно
-  для расписания сводки и события `workflow_run` (`ci-failure.yml`): GitHub берёт их из файла в
-  ветке по умолчанию. Переходы по веткам и PR срабатывают уже из самой ветки. Сводку можно
-  запустить вручную и с ветки: `gh workflow run board.yml --ref <ветка> -f dry_run=true`;
-  `ci-failure.yml` для ручного запуска GitHub увидит только после мержа.
-- Автоматика узнаёт задачу только по имени ветки `feature/FM-N-…`. Ветка с другим именем (в том
-  числе `FM-N-…` в корне) карточку не двигает — статус тогда меняется вручную.
-- PR из форков автоматику не запускают: у них нет доступа к секретам.
+- `PROJECT_TOKEN` is a classic PAT with `project` scope. Expiry stops automation and the digest.
+- The free plan has one Auto-add rule per board. Backend access is unavailable.
+- The repository is public. Report vulnerabilities through [the private process](../SECURITY.md).
+- Issue forms, the PR template, scheduled digest and `workflow_run` for `ci-failure.yml` require the default branch. Branch and PR events run from the branch. Run the digest manually with `gh workflow run board.yml --ref <branch> -f dry_run=true`. Manual `ci-failure.yml` requires merge first.
+- Only `feature/FM-N-…` identifies the task automatically. Other names require manual status changes.
+- Fork PRs lack secrets and skip automation.
 
-## Связанные задачи
+## Related tasks
 
-Эпик [#47](https://github.com/IliaVoskoboinikov/Finance-Manager/issues/47) «Перенести бэклог на
-доску задач» и его части: шаблоны и процесс (#48), автоматизации (#49), правила для
-AI-агента (#50), инвентаризация (#51), перенос (#52), чистка документации (#53),
-завершение (#54).
+[Backlog migration epic #47](https://github.com/IliaVoskoboinikov/Finance-Manager/issues/47) covers templates and workflow (#48), automation (#49), agent rules (#50), inventory (#51), migration (#52), documentation (#53) and completion (#54).
 
-## Ключевые файлы
+## Key files
 
-| Файл | Роль |
-| :--- | :--- |
-| [`.github/ISSUE_TEMPLATE/bug.yml`](../.github/ISSUE_TEMPLATE/bug.yml) | форма баг-репорта |
-| [`.github/ISSUE_TEMPLATE/feature.yml`](../.github/ISSUE_TEMPLATE/feature.yml) | форма фичи |
-| [`.github/ISSUE_TEMPLATE/tech-debt.yml`](../.github/ISSUE_TEMPLATE/tech-debt.yml) | форма техдолга |
-| [`.github/ISSUE_TEMPLATE/config.yml`](../.github/ISSUE_TEMPLATE/config.yml) | пустые issue разрешены, ссылка на этот документ |
-| [`.github/pull_request_template.md`](../.github/pull_request_template.md) | `Closes #` и место под сводку CodeRabbit |
-| [`.github/workflows/board.yml`](../.github/workflows/board.yml) | статусы по веткам и PR, недельная сводка |
-| [`.github/workflows/ci-failure.yml`](../.github/workflows/ci-failure.yml) | красный `master` → issue |
-| [`docs/agents/task-board.md`](./agents/task-board.md) | правила для AI-агента: когда и как заводить карточки, кто двигает статусы |
-| [`.github/scripts/board.py`](../.github/scripts/board.py) | команды доски: `add`, `move`, `priority`, `pr-sync`, `digest` |
-| [`.github/scripts/ci_failure.py`](../.github/scripts/ci_failure.py) | завести, дополнить и закрыть issue по прогону |
-| [`.github/scripts/test_board.py`](../.github/scripts/test_board.py) | тесты чистой логики скриптов |
-| [`.github/actions/send-message-tg/action.yml`](../.github/actions/send-message-tg/action.yml) | отправка текста в Telegram |
-| [`.coderabbit.yaml`](../.coderabbit.yaml) | проверка связи PR и задачи (`issue_assessment`) |
-| [`.github/renovate.json5`](../.github/renovate.json5) | лейбл `dependencies` на Dependency Dashboard, чтобы он не попадал на доску |
+| File | Role |
+|---|---|
+| [bug.yml](../.github/ISSUE_TEMPLATE/bug.yml) | Bug form |
+| [feature.yml](../.github/ISSUE_TEMPLATE/feature.yml) | Feature form |
+| [tech-debt.yml](../.github/ISSUE_TEMPLATE/tech-debt.yml) | Tech debt form |
+| [config.yml](../.github/ISSUE_TEMPLATE/config.yml) | Blank issues and board link |
+| [PR template](../.github/pull_request_template.md) | `Closes #` and CodeRabbit summary |
+| [board.yml](../.github/workflows/board.yml) | Branches, PRs and digest |
+| [ci-failure.yml](../.github/workflows/ci-failure.yml) | Failing master issue |
+| [Agent rules](./agents/task-board.md) | Cards and status changes |
+| [board.py](../.github/scripts/board.py) | `add`, `move`, `priority`, `pr-sync` and `digest` |
+| [ci_failure.py](../.github/scripts/ci_failure.py) | Create, update and close CI issues |
+| [test_board.py](../.github/scripts/test_board.py) | Script logic tests |
+| [Telegram action](../.github/actions/send-message-tg/action.yml) | Send text |
+| [CodeRabbit](../.coderabbit.yaml) | `issue_assessment` |
+| [Renovate](../.github/renovate.json5) | `dependencies` keeps the dashboard off the board |

@@ -1,471 +1,258 @@
-# Идемпотентность синхронизации: ACK, дедупликация и read-back
+# Synchronization idempotency — ACK, deduplication and read-back
 
-Документ объясняет, почему повторная отправка одной и той же операции не портит финансовые
-данные, и какие механизмы за это отвечают на клиенте.
+**English** · [Русский](idempotency.ru.md)
 
-Связанные доки: [Outbox](./outbox.md), [Synchronization](./synchronization.md),
-[Post-commit sync](./post-commit-sync.md).
+How clients retry operations without corrupting financial data.
 
-## Словарь
+See [Outbox](./outbox.md), [Synchronization](./synchronization.md) and [Post-commit sync](./post-commit-sync.md).
 
-### ACK (acknowledgement) — подтверждение
+## Glossary
 
-**ACK** — ответ сервера о том, что запрос **дошёл и обработан**. В нашем случае это HTTP-ответ
-`200/201` на `POST /transaction`: он одновременно и подтверждение, и носитель результата
-(серверная сущность с `id`, `createdAt`, `updatedAt`).
+### ACK (acknowledgement)
 
-**Потеря ACK** — ситуация, когда запрос долетел, сервер **успешно всё применил**, но ответ
-**не вернулся** к клиенту: оборвалась сеть, истёк таймаут, процесс приложения умер сразу после
-отправки. Клиент не может отличить это от «запрос вообще не дошёл» — он видит одинаковую
-ошибку и в том, и в другом случае.
+An **ACK** confirms that the server received and processed the request. For `POST /transaction`, HTTP `200/201` also carries the server entity with `id`, `createdAt` and `updatedAt`.
+
+An **ACK can be lost** after the server successfully applies a request. A network interruption, timeout or process death can prevent the client from receiving the response. The client sees the same error when the request never reaches the server.
 
 ```mermaid
 sequenceDiagram
-    participant C as Клиент
-    participant S as Сервер
+    participant C as Client
+    participant S as Server
 
     C->>S: POST /transaction
-    S->>S: создал транзакцию,<br/>пересчитал баланс ✅
-    S--xC: 201 Created (ответ потерян) ❌
-    Note over C: клиент считает, что операция<br/>провалилась → запись остаётся PENDING_CREATE
-    C->>S: POST /transaction (ретрай)
-    Note over S: без идемпотентности здесь<br/>появился бы ДУБЛЬ и двойной баланс
+    S->>S: created transaction,<br/>updated balance ✅
+    S--xC: 201 Created (response lost) ❌
+    Note over C: client assumes failure<br/>entry remains PENDING_CREATE
+    C->>S: POST /transaction (retry)
+    Note over S: without idempotency this would duplicate<br/>the transaction and balance change
 ```
 
-Потеря ACK — практически единственная причина, по которой корректный клиент вообще отправляет
-одну и ту же операцию создания дважды. Именно под неё затачивается идемпотентность.
+A lost ACK is the main reason a correct client might send the same creation request twice. Idempotency addresses this case.
 
-### Идемпотентность
+### Idempotency
 
-Операция **идемпотентна**, если её повторное выполнение с теми же входными данными оставляет
-систему в том же состоянии, что и однократное: `f(f(x)) == f(x)`.
+An operation is idempotent when repeating it with the same input leaves the system in the same state as applying it once. `f(f(x)) == f(x)`.
 
-По семантике HTTP `GET`, `PUT`, `DELETE` идемпотентны **по определению метода**, а `POST` —
-**нет** (`POST` = «создай новое»). Поэтому опасен именно `POST`: без дополнительной защиты
-каждый ретрай создаёт новую сущность.
+HTTP defines `GET`, `PUT` and `DELETE` as idempotent. `POST` can create a new entity on every retry without additional protection.
 
-Почему у нас это особенно критично: бэкенд пересчитывает баланс счёта **дельтой**
-(`Balance += amount` при создании транзакции). Дубль транзакции → сумма применяется дважды →
-**баланс пользователя становится неверным**. Это не «лишняя строка в списке», а порча денег.
+The backend updates the account balance by a delta (`Balance += amount` when creating a transaction). A duplicate transaction applies the amount twice and corrupts the balance.
 
-### Дедупликация (deduplication)
+### Deduplication
 
-**Дедупликация** — распознавание сервером повторной доставки одной и той же логической операции
-и отказ применять её второй раз. Чтобы это было возможно, повторы должны быть **узнаваемы** —
-нужен **ключ идемпотентности**: стабильный идентификатор операции, одинаковый во всех попытках.
+The server recognizes repeated delivery of the same logical operation and skips the second application. A stable idempotency key identifies the operation across attempts.
 
-Два распространённых способа передать ключ:
-
-| Способ | Как работает | Требует от сервера |
+| Method | How it works | Server requirement |
 |---|---|---|
-| `Idempotency-Key` header (стиль Stripe) | клиент шлёт UUID в заголовке; сервер хранит `key → ответ` и на повтор отдаёт сохранённый результат | отдельное хранилище ключей + middleware |
-| **Client-generated id (upsert-by-id)** | клиент сам генерирует `id` сущности и присылает его в теле; уникальность держит первичный ключ | приём клиентского `id` |
+| `Idempotency-Key` header (Stripe style) | Client sends a UUID in the header. The server stores `key → response` and replays the saved result. | Key storage and middleware |
+| Client-generated ID (upsert by ID) | Client generates an entity `id` and sends it in the body. The primary key enforces uniqueness. | Accept client IDs |
 
-**Мы используем оба, и они отвечают за разное.**
+Finance Manager uses both for different purposes. Today the server deduplicates by the client-generated entity ID through the table's primary key. This requires no separate key store.
 
-Дедупликацию **сегодня несёт второй способ**: сервер принимает клиентский `id`, и уникальность
-держит первичный ключ таблицы. Отдельного хранилища ключей для этого не нужно.
+Every mutation also carries `Idempotency-Key`, which the server currently ignores. A create and later edit share the same entity ID. If the server treated every repeated ID as a duplicate creation, it could discard the edit. The header identifies the operation and distinguishes these changes.
 
-Первый способ уже **работает на проводе**, но пока в одну сторону: каждый мутирующий запрос несёт
-заголовок `Idempotency-Key`, сервер его игнорирует. Это не задел «на потом», а закрытие
-конкретной дыры: `id` в теле адресует **сущность** и потому не различает операции над ней.
-Создание строки и её последующая правка приезжают с одним и тем же `id`, и сервер, научившись
-отвечать на повтор «уже существует», молча проглотил бы правку как дубль создания. Ключ в
-заголовке — это адрес **операции**, и он их различает.
+For now the edit uses `PUT` at the entity address. The client already supplies the operation key to support future server deduplication.
 
-Пока сервер заголовок не читает, вреда от расхождения нет: правка уходит через `PUT` по своему
-адресу. Дыра открылась бы ровно в тот момент, когда на сервере появится дедупликация по `id` —
-поэтому клиентская половина сделана заранее.
+## Client implementation
 
-## Как это реализовано на клиенте
+### 0. Two identifiers for entities and transactions
 
-### 0. Два адреса: сущности и операции
+An outbox entry stores both identifiers.
 
-Запись очереди хранит оба, и путать их нельзя:
-
-| Поле | Что адресует | Откуда берётся | Куда уходит |
+| Field | Identifies | Source | Destination |
 |---|---|---|---|
-| `entityLocalId` | **сущность** — какую строку меняем | `localId` доменной строки | `id` в теле `POST`, путь в `PUT`/`DELETE` |
-| `idempotencyKey` | **операцию** — какое именно изменение | новый UUID на каждую постановку в очередь | заголовок `Idempotency-Key` |
+| `entityLocalId` | Entity being changed | Domain row's `localId` | `id` in `POST` body or path in `PUT` and `DELETE` |
+| `idempotencyKey` | Specific change | New UUID per enqueue | `Idempotency-Key` header |
 
-Ключ генерируется один раз в [`OutboxEnqueuer`](../core/data/src/main/java/soft/divan/financemanager/core/data/outbox/OutboxEnqueuer.kt)
-и хранится вместе с записью, поэтому переживает все повторы отправки: сервер видит один и тот же
-ключ на каждой попытке и может распознать повторную доставку. Две операции над одной сущностью
-получают **разные** ключи — иначе правку было бы не отличить от повтора создания.
+[OutboxEnqueuer](../core/data/src/main/java/soft/divan/financemanager/core/data/outbox/OutboxEnqueuer.kt) generates the key once and stores it with the entry. Every attempt reuses it so the server can recognize retries. Distinct changes to one entity have distinct keys so an edit remains distinguishable from a creation retry.
 
-Read-back — обычный `GET`, ключ ему не нужен: чтение безопасно по определению.
+Read-back is a safe `GET` and needs no key.
 
-### 1. Стабильный ключ: `id = localId`
+### 1. Stable key: `id = localId`
 
-Каждая сущность получает `localId` (UUID) в момент создания в Room — **один раз**, и он
-переживает перезапуск приложения. Этот же `localId` отправляется на сервер как `id` создаваемой
-сущности:
+Room assigns each entity a UUID `localId` once at creation. It survives application restarts and becomes the server `id`.
 
-| Маппер | Что делает |
+| Mapper | Request |
 |---|---|
-| [`TransactionEntity.toDto`](../core/data/src/main/java/soft/divan/financemanager/core/data/mapper/TransactionDataMapper.kt) | `id = localId` в `POST /transaction` |
-| [`Account.toDto` / `AccountEntity.toDto`](../core/data/src/main/java/soft/divan/financemanager/core/data/mapper/AccountDataMapper.kt) | `id = localId` в `POST /account` |
+| [TransactionEntity.toDto](../core/data/src/main/java/soft/divan/financemanager/core/data/mapper/TransactionDataMapper.kt) | `id = localId` in `POST /transaction` |
+| [Account.toDto and AccountEntity.toDto](../core/data/src/main/java/soft/divan/financemanager/core/data/mapper/AccountDataMapper.kt) | `id = localId` in `POST /account` |
 
-Ключевое правило: **ключ генерируется один раз при создании записи, а не на каждую HTTP-попытку.**
-Новый id на каждую попытку полностью обесценил бы механизм — сервер видел бы каждый ретрай как
-новую сущность.
+Generating an ID per HTTP attempt would make retries look like distinct entities. After synchronization `serverId == localId` for new records.
 
-Побочный эффект: после успешной синхронизации `serverId == localId`, то есть разделение
-`localId`/`serverId` для новых записей схлопывается в одно значение.
+### 2. Server deduplication
 
-### 2. Дедупликация на сервере
+The server accepts the client `id` and enforces uniqueness with the primary key. Repeated `POST` with the same ID returns an already-exists error without creating another row or applying the amount twice.
 
-Сервер принимает клиентский `id` и создаёт сущность именно с ним; уникальность гарантирует
-первичный ключ. Повторный `POST` с тем же `id` **не создаёт вторую строку** — сервер отвечает
-ошибкой «уже существует». Данные не портятся: дубля нет, баланс применён один раз.
+### 2a. Client guarantees and server payload checks
 
-### 2a. Что клиент гарантирует серверной сверке payload
+The server should compare payloads as well as keys. Otherwise a different body under the same key could be silently treated as completed. The client must always send the same body for a given key. [OutboxPayloadContractTest](../core/data/src/test/java/soft/divan/financemanager/core/data/outbox/OutboxPayloadContractTest.kt) verifies two properties.
 
-Дедупликация по одному лишь ключу опасна: запрос с тем же ключом, но **другим** телом сервер
-молча зачтёт как «уже сделано». Поэтому правильная серверная реализация сверяет ещё и payload
-(замечание ревьюера №2). Чтобы такая сверка не давала ложных срабатываний, клиент обязан
-выполнять простое правило: **один ключ — всегда одно и то же тело**.
-
-Правило держится на двух свойствах записи очереди, и оба зафиксированы тестами
-([`OutboxPayloadContractTest`](../core/data/src/test/java/soft/divan/financemanager/core/data/outbox/OutboxPayloadContractTest.kt)):
-
-| Свойство | Почему выполняется |
+| Property | Mechanism |
 |---|---|
-| Тело — **снимок**, а не ссылка на строку | `payload` сериализуется в момент постановки в очередь; правка доменной строки его не трогает |
-| Ключ и тело рождаются и живут **вместе** | оба поля одной строки `outbox`, после вставки не меняются |
+| The body is a snapshot | `payload` is serialized at enqueue time. Later edits cannot change it. |
+| The key and body stay together | Both fields belong to the same `outbox` row and remain unchanged after insertion. |
 
-Следствие: повтор отправки всегда байт-в-байт совпадает с первой попыткой, а другое тело
-физически не может уехать под старым ключом — у новой операции своя строка очереди и свой ключ.
+Retries are byte-for-byte identical. Every new operation has its own row and key.
 
-### 3. Read-back: подтверждение после неуспешного create
+### 3. Read-back after an ambiguous request
 
-Дедупликация защищает **данные**, но не решает вопрос «а применилась ли операция?» на стороне
-клиента: после потери ACK запись остаётся `PENDING_CREATE`, и каждый цикл синка будет получать
-ошибку — запись «залипает» в pending навсегда.
-
-Поэтому при неуспешном create клиент делает **read-back** — перечитывает сущность по её
-`localId` (`GET /transaction/{id}`, `GET /account/{id}`):
+Deduplication protects server data but the client can remain stuck in `PENDING_CREATE` after a lost ACK. A failed create triggers read-back by `localId` via `GET /transaction/{id}` or `GET /account/{id}`.
 
 ```mermaid
 flowchart TD
-    A[POST create] --> B{Успех?}
-    B -->|да| C[serverId := localId,<br/>syncStatus = SYNCED]
-    B -->|нет| D{Сеть заблокирована?<br/>guest / нет сессии}
-    D -->|да| E[оставить PENDING_CREATE,<br/>повторить после логина]
-    D -->|нет| F[GET по localId — read-back]
-    F --> G{Запись найдена?}
-    G -->|да| C
-    G -->|нет| H[оставить PENDING_CREATE,<br/>фоновый синк повторит]
+    A[POST create] --> B{Success?}
+    B -->|yes| C[serverId := localId,<br/>syncStatus = SYNCED]
+    B -->|no| D{Network blocked?<br/>guest / no session}
+    D -->|yes| E[keep PENDING_CREATE,<br/>retry after login]
+    D -->|no| F[GET by localId — read-back]
+    F --> G{Record found?}
+    G -->|yes| C
+    G -->|no| H[keep PENDING_CREATE,<br/>background sync retries]
 ```
 
-Логика: **если запись на сервере есть, значит операция фактически удалась** — независимо от того,
-дошёл ли ответ. Это надёжнее, чем разбирать текст/код серверной ошибки: read-back не зависит от
-формата ответа об ошибке и одинаково корректно отрабатывает и таймаут, и обрыв, и «уже
-существует».
+If the server has the record, creation succeeded. Read-back handles timeouts, dropped connections and already-exists errors without relying on the error format.
 
-**Почему подтверждение по факту существования, а не по содержимому.** Read-back отвечает ровно
-на один вопрос: «долетел ли мой `POST`?». Доказательством служит клиентский `id` — это UUID,
-сгенерированный нами, и запись под ним на сервере может быть только нашей. Сверять содержимое для
-ответа на этот вопрос не нужно и вредно: расхождение означало бы не «`POST` не долетел», а «после
-него запись изменили с другого устройства» — а это уже область last-write-wins по `updatedAt`,
-и трактовать её как неуспех значило бы гонять операцию по кругу до dead-letter.
+The client-generated UUID proves that the original `POST` reached the server. A later change from another device could alter the contents. Treating that difference as failure would lead to repeated retries and eventual dead letter. Resolve those changes with last-write-wins by `updatedAt`.
 
-Сверка payload нужна **на сервере** и отвечает на другой вопрос — «тот ли это запрос, что я уже
-выполнял под этим ключом»; см. пункт 2a выше и пункт 1 в требованиях к серверу.
+Server-side payload verification answers a different question: whether a request matches an earlier request with the same key. See section 2a and server requirement 1.
 
-Реализация — в отправителях очереди:
-[`TransactionOutboxSender`](../core/data/src/main/java/soft/divan/financemanager/core/data/outbox/impl/TransactionOutboxSender.kt),
-[`AccountOutboxSender`](../core/data/src/main/java/soft/divan/financemanager/core/data/outbox/impl/AccountOutboxSender.kt).
+See [TransactionOutboxSender](../core/data/src/main/java/soft/divan/financemanager/core/data/outbox/impl/TransactionOutboxSender.kt) and [AccountOutboxSender](../core/data/src/main/java/soft/divan/financemanager/core/data/outbox/impl/AccountOutboxSender.kt).
 
-### 4. Pull распознаёт собственные неподтверждённые записи
+### 4. Recognizing unconfirmed records on pull
 
-У клиентских id есть неочевидное следствие для **pull**. После потери ACK запись существует
-одновременно в двух местах: на сервере (с `id == localId`) и локально — всё ещё как
-`PENDING_CREATE` с `serverId = null`.
-
-Pull ищет локальное соответствие серверной записи по `serverId`. Для такой записи `serverId`
-ещё `null`, поэтому поиск её **не находит** — и pull принимает собственную транзакцию за новую
-серверную, вставляя **второй локальный экземпляр** с новым `localId`. Пользователь видит
-операцию дважды, аналитика считает её дважды.
-
-Поэтому сопоставление идёт **по двум признакам сразу**:
+After ACK loss the server record has `id == localId`, while the local record is `PENDING_CREATE` with `serverId = null`. Matching only by `serverId` would insert a second local transaction with a fresh ID. Both the UI and analytics would count it twice.
 
 ```sql
 SELECT * FROM transactions
 WHERE serverId IN (:ids) OR (localId IN (:ids) AND serverId IS NULL)
 ```
 
-Первое условие — обычный случай (запись уже синхронизирована), второе — наша собственная запись,
-ожидающая подтверждения. Оговорка `serverId IS NULL` здесь принципиальна: она не даёт ложно
-сматчить уже подтверждённую запись, чей `localId` случайно совпал бы с чужим серверным id.
-В коде результат раскладывается в map с ключом `serverId ?: localId`.
+The first condition matches synced records. The second matches unconfirmed local records. `serverId IS NULL` prevents accidental matches against unrelated confirmed records. The result map uses `serverId ?: localId`.
 
-Реализация: `getBySyncIds` в
-[`TransactionDao`](../core/database/src/main/java/soft/divan/financemanager/core/database/dao/TransactionDao.kt) /
-[`AccountDao`](../core/database/src/main/java/soft/divan/financemanager/core/database/dao/AccountDao.kt),
-используется в `pullFromRemoteForAccount` / `performPull`.
+`getBySyncIds` in [TransactionDao](../core/database/src/main/java/soft/divan/financemanager/core/database/dao/TransactionDao.kt) and [AccountDao](../core/database/src/main/java/soft/divan/financemanager/core/database/dao/AccountDao.kt) supports `pullFromRemoteForAccount` and `performPull`.
 
-Список id подставляется в запрос дважды — по две bind-переменные на id, а системный SQLite на
-API 26–30 допускает не больше 999. Поэтому local data source разбивает список на пачки
-(`SYNC_IDS_CHUNK_SIZE`), а pull прерывается, если локальные записи прочитать не удалось: принять
-сбой за «локально ничего нет» значило бы вставить все серверные записи дубликатами.
+The ID list appears twice, consuming two bind variables per ID. SQLite on API 26–30 allows 999. Split the list in the local data source (`SYNC_IDS_CHUNK_SIZE`). Abort the pull on local read failure to avoid inserting every server row as a duplicate.
 
-> Порядок внутри цикла синхронизации — `pull` перед `push` — делает этот сценарий не редким, а
-> **типичным**: pull успевает увидеть запись раньше, чем push дойдёт до её подтверждения.
+> Pull precedes push, so the client often sees a record before push can confirm it.
 
-### 5. Идемпотентное удаление: 404 = успех
+### 5. Idempotent deletion: 404 means success
 
-Удаление идемпотентно по своей природе: цель — **отсутствие** записи на сервере. Если сервер
-отвечает `404` («такой записи нет»), цель уже достигнута — как правило, предыдущей попыткой,
-ACK которой не дошёл. Поэтому `404` на `DELETE` трактуется как **успех**: локальная запись
-удаляется (или архивируется — для счетов), а не остаётся вечно в `PENDING_DELETE`.
+Deletion aims for absence. A `404` on `DELETE` means that the record is already gone, often after a lost ACK. Remove the local record or archive the account instead of leaving `PENDING_DELETE` indefinitely.
 
-Трактовка ответов живёт в [`OutboxCallOutcome.kt`](../core/data/src/main/java/soft/divan/financemanager/core/data/outbox/OutboxCallOutcome.kt)
-и работает **по HTTP-коду**, а не по доменной ошибке: доменные ошибки схлопывают «сервер прилёг»
-и «сервер отверг данные» в одно, а очереди это различие необходимо.
+[OutboxCallOutcome.kt](../core/data/src/main/java/soft/divan/financemanager/core/data/outbox/OutboxCallOutcome.kt) uses HTTP codes to distinguish server failure from rejected data.
 
-| Ответ | Трактовка |
+| Response | Interpretation |
 |---|---|
-| `404` на `DELETE` | идемпотентный успех: записи на сервере уже нет |
-| `401` | запрос не дошёл намеренно (сессия истекла) → read-back бессмыслен, попытка не тратится |
-| `5xx`, обрыв сети | временный сбой → повтор с backoff |
-| прочие `4xx` | отказ по существу → dead-letter |
+| `404` on `DELETE` | Success, record absent |
+| `401` | Expired session. Skip read-back and preserve the attempt. |
+| `5xx` or network failure | Retry with backoff |
+| Other `4xx` | Terminal failure, move to dead letter |
 
-## Два уровня ретрая
+## Two levels of retry
 
-Один и тот же `POST` может быть отправлен повторно на **двух независимых уровнях**, и оба
-безопасны только благодаря стабильному ключу:
-
-| Уровень | Кто повторяет | Когда | Пауза между попытками |
+| Level | Component | Trigger | Delay |
 |---|---|---|---|
-| **Транспортный** | [`RetryInterceptor`](../core/network/src/main/java/soft/divan/financemanager/core/network/interceptor/RetryInterceptor.kt) (OkHttp) | ответ `5xx`, до 3 раз | экспоненциальный backoff + equal jitter |
-| **Очереди** | [`OutboxProcessor`](../core/data/src/main/java/soft/divan/financemanager/core/data/outbox/OutboxProcessor.kt) | операция не подтверждена сервером | экспоненциальный backoff, до `MAX_ATTEMPTS`, затем dead-letter |
+| Transport | [RetryInterceptor](../core/network/src/main/java/soft/divan/financemanager/core/network/interceptor/RetryInterceptor.kt) (OkHttp) | `5xx`, up to three retries | Exponential backoff with equal jitter |
+| Queue | [OutboxProcessor](../core/data/src/main/java/soft/divan/financemanager/core/data/outbox/OutboxProcessor.kt) | Unconfirmed operation | Exponential backoff up to `MAX_ATTEMPTS`, then dead letter |
 
-Важные свойства этой связки:
+Both levels reuse the same `id`. `RetryInterceptor` resends the original request object and Room retains `localId`. The test `resends the same body on every retry…` covers this invariant.
 
-- **Ключ не меняется между попытками.** `RetryInterceptor` повторяет *тот же самый* объект
-  запроса, а `localId` живёт в Room — значит все попытки обоих уровней несут один и тот же `id`.
-  Если бы ключ генерировался на каждую попытку, транспортный ретрай сам создавал бы дубли.
-  Инвариант закреплён тестом `resends the same body on every retry…`.
-- **Ретраятся только `5xx`.** `4xx` — терминальные ошибки (валидация, «уже существует»): повтор
-  не изменит исход, поэтому интерцептор возвращает их сразу.
-- **Порядок перехватчиков.** `RetryInterceptor` подключён как *application interceptor* и только
-  к основному клиенту — клиент авторизации (login/refresh) ретраев не имеет.
+The application interceptor retries only `5xx` and returns `4xx` immediately. It is installed only on the main client. Login and refresh have no transport retries.
 
-Известное ограничение: повторный create дубля прилетает как `5xx` (сервер сообщает «уже
-существует» через общий обработчик ошибок), поэтому транспортный уровень честно потратит на него
-свои попытки, прежде чем отдать ошибку выше. Дальше срабатывает read-back и помечает запись
-`SYNCED`, так что расход ограничен одним циклом синка на запись.
+Duplicate creation currently returns `5xx` through the global error handler. The interceptor exhausts its retries before read-back marks the record `SYNCED`. This overhead is limited to one sync cycle per record.
 
-## Что этот механизм гарантирует и чего не делает
+## Guarantees and limitations
 
-**Гарантирует:**
+- Repeated creation does not duplicate server rows or balance changes.
+- Read-back eventually recognizes applied operations with lost ACKs.
+- Pull recognizes unconfirmed local creations and avoids duplicate rows.
+- Repeated deletion succeeds.
 
-- повторная отправка create **не создаёт дубль** на сервере и не применяет сумму к балансу дважды;
-- операция, применённая сервером без доставленного ACK, рано или поздно будет распознана как
-  успешная (read-back) — запись не залипает в `PENDING`;
-- **локальный дубликат тоже не появляется**: pull опознаёт собственные неподтверждённые записи
-  по клиентскому id;
-- повторное удаление не считается ошибкой.
+`UPDATE` sends absolute values and is inherently idempotent. Read-back costs one extra request only on failure. Offline it fails quickly and leaves the entry pending.
 
-**Границы:**
+WorkManager provides delivery through periodic pushes. Idempotency provides one effect. The resource ID currently handles create, update and delete. The server ignores `Idempotency-Key` for now. Operations without a resource ID, such as future transfers, will need this header.
 
-1. **UPDATE** идемпотентен «по построению» — он отправляет абсолютные значения, а не дельту,
-   поэтому повтор безопасен и специальной защиты не требует.
-2. **Read-back стоит одного дополнительного запроса** — только в ветке ошибки. В офлайне он
-   тоже провалится (быстро) и просто оставит запись `PENDING`.
-3. **Гарантия доставки — за фоновым синком.** Идемпотентность отвечает за «ровно один эффект»,
-   но не за «дошло»; доставку обеспечивает периодический push pending-записей (WorkManager).
-4. **Дедупликацию сегодня держит `id` сущности, а не заголовок.** Это работает для операций,
-   адресуемых идентификатором ресурса (create/update/delete). `Idempotency-Key` клиент уже шлёт,
-   но сервер его пока не читает — до этого момента заголовок ни на что не влияет. Для операций
-   **без** resource-id (например будущие переводы между счетами) он станет единственным способом
-   распознать повтор — см. «Что требуется от сервера» ниже.
+## Server requirements
 
-## Что требуется от сервера
+Read-back and `404` handling work with the existing server. The following proposed improvements address overhead and edge cases, in order of practical value. The original analysis checked backend source and client tests.
 
-Клиентская половина работает **и без изменений на сервере** — за счёт read-back и трактовки
-`404-on-delete`. Но каждая из перечисленных доработок убирает лишнюю работу или закрывает
-пограничный случай. Порядок — по практической пользе.
+### Existing server behavior
 
-Всё ниже сверено с исходниками бека, а поведение клиента — прогонами тестов.
+- `BaseCreateRequest.Id` is `Guid?`. The controller generates `Guid.NewGuid()` only for `Guid.Empty`. `UUID.randomUUID()` supplies a valid GUID.
+- `ConfigureExceptionHandlers` places `GlobalExceptionHandler` last so `ValidationExceptionHandler` returns `400` with `errors` first.
+- Keep `400` for unknown `AccountId`. `TransactionValidator` checks accounts and categories. Since the client sends the account first, this indicates a real inconsistency and belongs in dead letter. Do not mask it as `5xx` or success.
+- `ReplaceAccountAmountAsync` reverses the old value and applies the new one. On repeat, the saved value already matches, so the net balance change is zero.
 
-### Что на сервере уже правильно (менять не нужно)
+### 1. Avoid `5xx` for duplicate requests
 
-- **Клиентский `id` принимается.** `BaseCreateRequest.Id` — `Guid?` («Try to create entity with id
-  (if set)»), контроллер подставляет свой `Guid.NewGuid()` только для `Guid.Empty`. Наш `localId` —
-  `UUID.randomUUID()`, то есть валидный `Guid`. На этом и держится вся идемпотентность создания.
-- **Ошибки валидации уже отдают `400`.** `ConfigureExceptionHandlers` намеренно переставляет
-  `GlobalExceptionHandler` в конец цепочки, поэтому `ValidationExceptionHandler` срабатывает раньше
-  и возвращает `400` со словарём `errors`.
-- **`400` на несуществующий `AccountId` — правильное поведение, его надо сохранить.**
-  `TransactionValidator` проверяет существование счёта и категории. Клиент трактует `4xx` как
-  терминальную ошибку и уводит операцию в dead-letter — это корректно ровно потому, что порядок
-  отправки (счёт раньше своих транзакций) гарантирует клиент. Смягчать этот код до `5xx` или до
-  «тихого успеха» **нельзя**: так мы потеряем сигнал о реальной рассинхронизации.
-- **Баланс при `UPDATE` идемпотентен.** `ReplaceAccountAmountAsync` = откат старого + применение
-  нового; на повторе старое читается уже обновлённым, нетто-эффект нулевой.
+`EntityRepository.CreateAsync` throws `EntityExistsException` for an existing `Id`. `GlobalExceptionHandler` returns `500`. `RetryInterceptor` retries three times with delays up to eight seconds, costing four calls and roughly 14 seconds. Only read-back reveals success.
 
-### 1. Дубль create должен отвечать не `5xx` (главное)
+Return the existing entity with `200` or respond with `409`.
 
-`EntityRepository.CreateAsync` при существующем `Id` бросает `EntityExistsException`, а обработчика
-для него нет — доходит до `GlobalExceptionHandler`, который отдаёт `500`. Для клиента это выглядит
-как «сервер прилёг»:
+1. Return before `UpdateAccountAmountAsync`. Repeating `Balance += amount` would corrupt the balance. Today the exception prevents a second update.
+2. Compare payloads. Matching content returns `200` and the existing entity. Mismatches return `409`. Current read-back only verifies existence and would miss a mismatch. Ship both changes together.
 
-- транспортный `RetryInterceptor` повторяет `5xx` трижды с backoff до 8 с — заведомо безнадёжный
-  запрос стоит четырёх обращений и до ~14 с ожидания;
-- очередь классифицирует ответ как временный сбой, и только read-back выясняет правду.
-
-Нужно: при существующем `Id` вернуть **уже существующую сущность (200)** — либо `409`.
-
-Два условия, без которых лечение будет хуже болезни:
-
-1. **Ответить до и без `UpdateAccountAmountAsync`.** Баланс считается дельтой (`Balance += amount`),
-   повторное применение испортит деньги. Сегодня от этого спасает `throw` до пересчёта — при
-   переходе на 200-replay инвариант нужно сохранить осознанно.
-2. **Сверять payload.** Ответ «уже существует» без сравнения тела означает, что запрос с тем же `id`,
-   но другим содержимым будет молча проглочен как «уже сделано». Совпало — `200` с существующей
-   сущностью; разошлось — `409`. Клиент сейчас расхождение **не заметит**: read-back подтверждает
-   операцию по факту существования записи, а не по её содержимому (проверено тестом). Эти две
-   половины обязаны выехать одним куском.
-
-**Отдельно про счета: проверка по `id` должна идти первой.** В `AccountController.CreateAsync`
-проверка уникальности имени стоит **раньше** обращения к `CreateAsync`, где проверяется `id`:
+**Check account IDs before names.** `AccountController.CreateAsync` currently checks name uniqueness before the repository checks the ID.
 
 ```
-1. валидация
-2. проверка имени → if (entityWithName != null) return Conflict();   ← сработает первой
+1. Validation
+2. Name check → if (entityWithName != null) return Conflict();   ← Runs first
 3. if (entity.Id == Guid.Empty) entity.Id = Guid.NewGuid();
-4. accountRepository.CreateAsync(entity)                             ← проверка по id здесь
+4. accountRepository.CreateAsync(entity)                             ← ID check here
 ```
 
-При повторной отправке создания счёта первой сработает проверка имени и вернёт `409` — до того,
-как дело дойдёт до `id`. То есть пункт 1, реализованный только внутри `CreateAsync`, для счетов не
-изменит ничего. «Этот же запрос уже применён» и «другой счёт занял имя» — разные ситуации, и
-первую нужно распознавать раньше.
+A repeated account creation returns `409` on the name before reaching `CreateAsync`. The controller must recognize the already-applied request before checking whether another account owns the name.
 
-### 1a. Баланс счёта нужно менять атомарным `UPDATE`
+### 1a. Update account balances atomically
 
-`AccountTransactionService.UpdateAccountAmountAsync` читает счёт в память, меняет поле
-(`account.Balance += transaction.Amount`) и пишет обратно. Транзакция открывается на уровне
-READ COMMITTED (PostgreSQL по умолчанию), concurrency-токенов в схеме нет.
+`AccountTransactionService.UpdateAccountAmountAsync` reads an account, updates `account.Balance += transaction.Amount` in memory and writes it back. PostgreSQL uses READ COMMITTED and the schema has no concurrency tokens.
 
-Под конкурентными запросами это **теряет обновления**: две транзакции читают баланс 1000, одна
-прибавляет 100, другая 200, обе пишут — итог 1100 или 1200 вместо 1300. Деньги молча расходятся.
+Two requests can read 1000, add 100 and 200 respectively and leave 1100 or 1200 instead of 1300. Client serialization reduces the risk but background and immediate sends can overlap. Independent queue groups increase concurrency.
 
-Пока нас спасает то, что клиент шлёт операции по одной. Но параллельные запросы уже возможны
-(фоновый синк и отправка сразу после действия пользователя могут наложиться), а со снятием
-головной блокировки независимых групп станут обычным делом.
+Use `UPDATE accounts SET balance = balance + @delta WHERE id = @id` in a single statement, `SELECT ... FOR UPDATE` or `rowversion` with transaction retry. `SERIALIZABLE` without retries merely substitutes serialization errors for lost updates. This issue can directly corrupt balances.
 
-Нужно: `UPDATE accounts SET balance = balance + @delta WHERE id = @id` одним выражением — либо
-`SELECT ... FOR UPDATE`, либо `rowversion` с повтором транзакции при конфликте. Поднимать уровень
-изоляции до `SERIALIZABLE` без retry-логики не годится: получим ошибки сериализации вместо
-потерянных обновлений.
+### 2. Handle domain exceptions
 
-Это единственный пункт списка, где ошибка портит деньги, а не только стоит лишних round-trip'ов.
+Only `ValidationExceptionHandler` and `GlobalExceptionHandler` exist. Unhandled `EntityExistsException` and `EntityNotFoundException` become `500`, making the queue spend all eight attempts on terminal failures.
 
-### 2. Доменным исключениям нужны свои обработчики
+Map `EntityExistsException` to `409` and `EntityNotFoundException` to `404`. Reserve `5xx` for genuine failures. Avoid exposing `exception.Message` in `Detail`.
 
-Обработчиков всего два — `ValidationExceptionHandler` и `GlobalExceptionHandler`. Собственные
-исключения `EntityExistsException` и `EntityNotFoundException` не обрабатывает никто, поэтому оба
-превращаются в `500`.
+### 3. Atomic deduplication
 
-Очередь различает **временное** (повторить) и **терминальное** (в dead-letter) по коду ответа,
-поэтому отвергнутая по существу операция сейчас проходит все 8 попыток с нарастающей паузой,
-прежде чем сдаться.
+`CreateAsync` calls `AnyAsync` before `AddAsync`. Concurrent retries can both pass the check, then one fails on the primary key at `SaveChangesAsync`. This is possible when a request outlives the five-minute queue lease.
 
-Нужно: `EntityExistsException` → `409`, `EntityNotFoundException` → `404`, `5xx` оставить за
-настоящими сбоями сервера. Заодно `GlobalExceptionHandler` кладёт `exception.Message` в `Detail` —
-внутренние сообщения наружу светить не стоит.
+Handle uniqueness violations from `DbUpdateException` with the idempotent response from section 1. Rely on the primary key rather than the preliminary check.
 
-### 3. Дедупликация должна быть атомарной
+### 4. Missing record on `DELETE` — success instead of `404`
 
-`CreateAsync` делает `AnyAsync` (проверка) и затем `AddAsync` (вставка) — между ними есть окно.
-Два одновременных повтора одного запроса могут оба пройти проверку, и один упадёт на нарушении
-первичного ключа уже в `SaveChangesAsync`.
+The controller returns `NotFound()`. The client treats `404` as success. Return `204` because the resource is already absent.
 
-Окно не теоретическое: аренда записи в очереди живёт 5 минут, и если первый запрос всё ещё в
-полёте, когда аренда истекла, второй прогон отправит его повторно.
+### 5. `PUT` overwrites `CreatedAt`
 
-Нужно: ловить `DbUpdateException` (unique/PK violation) и отвечать тем же идемпотентным
-результатом, что и в п.1. Первичный ключ по `Id` уже гарантирует уникальность — на него и стоит
-опираться, а не на предварительную проверку.
+`UpdateAsync` creates an entity via `request.Adapt<Transaction>()`. `Transaction.CreatedAt` defaults to `DateTimeOffset.UtcNow` and `UpdateTransactionRequest` omits it. `context.Update(entity)` marks all fields modified. The next pull shows the edit time as the creation date. Preserve the original `CreatedAt` or update only changed fields.
 
-### 4. `DELETE` отсутствующего — успех, а не `404`
+### 6. Additional details
 
-Сейчас контроллер отвечает `NotFound()`. Клиент это переживает (трактует `404` на удалении как
-успех), но семантически идемпотентный `DELETE` должен возвращать `204`: цель — отсутствие
-записи — уже достигнута.
+- `AccountController.CreateAsync` returns `Conflict()` for duplicate names. `AccountOutboxSender.create` uses read-back before dead letter. Distinguish name conflicts from the same ID.
+- `BeginTransaction` returns an `IDbContextTransaction` without `using`. Exceptions rely on `DbContext` scope disposal for rollback. Make disposal explicit.
+- Mapster maps `BaseCreateRequest.Id → Transaction.Id` by name. Explicit configuration is commented out as `todo` in `MapsterConfiguration`. Add a test for this critical mapping.
+- `idempotency_keys` becomes essential for operations without a resource ID, e.g. transfers affecting two accounts. Store the key, user ID, body hash and response snapshot for one day, longer than the client's one to two hours. Persist the key in the same transaction as the effect to avoid dual writes. A different body under the same key requires `409`. An in-progress request requires `503` with `Retry-After` because all `4xx` except `401` are terminal.
+- Optimistic locking (`rowversion` or `If-Match`) could prevent silent overwrites between devices. Today `UpdatedAt` determines last-write-wins.
 
-### 5. `PUT` затирает `CreatedAt`
+### Contract changes for shared keys
 
-`UpdateAsync` собирает новую сущность через `request.Adapt<Transaction>()`. У `Transaction`
-`CreatedAt` инициализируется как `DateTimeOffset.UtcNow`, в `UpdateTransactionRequest` этого поля
-нет, а `context.Update(entity)` помечает изменёнными **все** свойства. В результате каждая правка
-переписывает `CreatedAt` временем правки.
+The client sends a header and the server may ignore it. Reading it requires separate server work.
 
-Клиент хранит `createdAt` и получает его обратно при pull, так что дата создания операции меняется
-у пользователя на глазах. Нужно: сохранять `CreatedAt` исходной сущности (или обновлять только
-реально изменённые поля).
-
-### 6. Мелочи для полноты
-
-- **`409` на дублирующееся имя счёта.** `AccountController.CreateAsync` отвечает `Conflict()`, если
-  счёт с таким именем у пользователя уже есть. Клиент трактует `409` как терминальную ошибку, и от
-  dead-letter его спасает только read-back (`AccountOutboxSender.create`). После п.1 этот код станет
-  осмысленным ответом «уже создано» — но проверку по имени и проверку по `id` нужно различать.
-- **Транзакция БД не обёрнута в `using`.** `BeginTransaction` возвращает `IDbContextTransaction`,
-  который при исключении не откатывается явно — откат происходит только при освобождении scope'а
-  `DbContext`. Работает, но полагаться на это не стоит.
-- **Сквозной `id` не покрыт тестом.** Mapster переносит `BaseCreateRequest.Id → Transaction.Id` по
-  соглашению об именах (явная конфигурация в `MapsterConfiguration` закомментирована как `todo`).
-  Это несущая деталь всей схемы — её стоит закрепить тестом, а не оставлять на соглашение.
-- **Хранилище ключей** (`idempotency_keys`) — клиент уже шлёт `Idempotency-Key` на каждый
-  мутирующий запрос, сервер его пока игнорирует. Сегодня без него можно: дедупликацию делает
-  первичный ключ. Оно станет **обязательным** для операций **без идентификатора ресурса** —
-  например будущих переводов между счетами, где одна операция меняет два счёта.
-
-  Когда дойдёт: ключ + user_id + хеш тела + снимок ответа, TTL сутки (клиент сдаётся за час-два).
-  Ключ обязан сохраняться **в той же транзакции**, что и сам эффект, иначе получится та же
-  проблема двойной записи, которую клиент лечит у себя Outbox'ом. И одна тонкость про коды:
-  «ключ есть, тело другое» → `409`, а вот «запрос с этим ключом ещё выполняется» → **`503`
-  с `Retry-After`, не `409`**: клиент считает любой `4xx` кроме `401` терминальным и уведёт
-  здоровую операцию в dead-letter навсегда.
-- **Оптимистичная блокировка** (`rowversion` / `If-Match`) — если понадобится защита от тихой
-  перезаписи при правке с двух устройств; сейчас конфликты решает last-write-wins по `UpdatedAt`.
-
-### Что разделение ключей меняет в контракте
-
-**Клиент шлёт заголовок; сервер пока волен его игнорировать.** Совместимость односторонняя:
-добавление заголовка ничего не ломает, а его чтение — отдельная работа на сервере.
-
-Роль дедупликатора сегодня во всех трёх операциях играет **идентификатор ресурса**:
-
-| Операция | Чем дедуплицируется на сервере сейчас | Где в контракте |
+| Operation | Current deduplication | Contract |
 |---|---|---|
-| `CREATE` | `id` в теле (первичный ключ) | `BaseCreateRequest.Id` |
-| `UPDATE` | `PUT /{id}` + абсолютные значения — идемпотентен по построению | id в URL |
-| `DELETE` | `DELETE /{id}` — идемпотентен по построению | id в URL |
+| `CREATE` | Body `id` as primary key | `BaseCreateRequest.Id` |
+| `UPDATE` | `PUT /{id}` with absolute values | URL ID |
+| `DELETE` | `DELETE /{id}` | URL ID |
 
-Поэтому сверка payload из пункта 1 — это сверка **по id ресурса**, а не по заголовку: пункт 1
-самодостаточен и от `Idempotency-Key` не зависит.
+Section 1 compares payloads by resource ID independently of `Idempotency-Key`. A resource ID alone cannot distinguish creation retries from other operations on the same row. The operation key also distinguishes edits in logs and dead letters.
 
-**Зачем тогда заголовок уже сейчас.** `id` адресует сущность, а не операцию. Как только сервер
-научится отвечать на повторный `POST` с известным `id` «уже существует», он перестанет различать
-«это повтор создания» и «это другая операция над той же строкой». Ключ операции даёт ему то
-измерение, которого в `id` нет. Плюс операция становится адресуемой в логах и dead-letter —
-сегодня две правки одной сущности в них неразличимы.
+The first operation without a single resource ID, such as a transfer, requires `idempotency_keys` and middleware that returns the saved response before executing business logic. Ordering barriers and atomic acknowledgement do not require contract changes.
 
-**Триггер, после которого сервер обязан начать его читать:** первая операция **без идентификатора
-ресурса** — например перевод между счетами, где одна операция меняет два счёта и назначить ей
-единственный `id` нельзя. Тогда понадобятся таблица `idempotency_keys` (ключ → снимок ответа +
-хэш payload) и middleware, короткозамыкающий повтор **до** бизнес-логики. См. «Хранилище ключей»
-в пункте 6.
-
-Остальные планируемые доработки клиента — барьер порядка по ключу зависимости и атомарное
-подтверждение — контракт не затрагивают вовсе.
-
-## Литература
+## References
 
 - Stripe API — Idempotent requests: https://docs.stripe.com/api/idempotent_requests
 - Stripe blog — Designing robust and predictable APIs with idempotency: https://stripe.com/blog/idempotency

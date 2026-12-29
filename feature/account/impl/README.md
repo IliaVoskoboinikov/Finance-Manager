@@ -1,31 +1,24 @@
 # `:feature:account:impl`
 
+**English** · [Русский](README.ru.md)
+
 ## Responsibility
 
-Создание и редактирование счёта пользователя: экран `AccountScreen` и `AccountViewModel`
-(режимы `AccountMode.Create` / `AccountMode.Edit` — имя, баланс, валюта), а также удаление
-счёта с экрана редактирования.
+`AccountScreen` and `AccountViewModel` create and edit accounts using `AccountMode.Create` and `AccountMode.Edit`. Users can change the name, balance and currency or delete an account from the edit screen.
 
-Use case-ы модуля: `CreateAccountUseCase`, `UpdateAccountUseCase`, `GetAccountByIdUseCase`,
-`DeleteAccountUseCase`. Удаление — мягкое (offline-first): в data-слое счёт помечается
-`syncStatus = PENDING_DELETE` и не удаляется, пока по нему есть транзакции
-(проверка в `AccountRepositoryImpl.delete`).
+Use cases include `CreateAccountUseCase`, `UpdateAccountUseCase`, `GetAccountByIdUseCase` and `DeleteAccountUseCase`. Offline-first deletion sets `syncStatus = PENDING_DELETE` in the data layer. `AccountRepositoryImpl.delete` prevents deletion while transactions still reference the account.
 
-Сохранение и удаление выполняются по одному за раз, а после успеха экран больше не принимает
-действий: двойной тап по ✓ не отправит на сервер второй запрос.
+Only one save or delete runs at a time. After success the screen stops accepting actions, so a double tap on ✓ cannot send a second request.
 
-`AccountUi` хранит `createdAt` и `updatedAt` как `Instant`, без перевода в строку и обратно,
-поэтому секунды не теряются. `updatedAt` при сохранении берётся из внедрённого
-`java.time.Clock`.
+`AccountUi` retains `createdAt` and `updatedAt` as `Instant`. Avoiding a string round trip preserves seconds. On save, `updatedAt` comes from the injected `java.time.Clock`.
 
-Имя, баланс и валюта восстанавливаются из [локального черновика](../../../docs/form-drafts.md)
-после системного завершения процесса.
-При смене валюты после ввода баланса форма требует подтвердить число в новой валюте.
-Если при смене валюты синхронизация обновила баланс, форма показывает новый баланс
-и ждёт повторного сохранения.
+The module implements `AccountFeatureApi` from `:feature:account:api` and registers `AccountKey` in the app's `entryProvider`.
 
-Модуль реализует `AccountFeatureApi` из `:feature:account:api` и регистрирует экран по
-ключу `AccountKey` в общем `entryProvider` приложения.
+After the system kills the process, the form restores the name, balance and currency
+from a [local draft](../../../docs/form-drafts.md).
+Changing the currency after entering a balance requires confirmation of the number
+in the new currency. If sync updated the balance during the currency change, the form
+shows the new balance and waits for the user to save again.
 
 ## Module dependency graph
 
@@ -63,6 +56,6 @@ graph TB
     classDef android-library fill:#9BF6FF,stroke:#000,stroke-width:2px,color:#000;
 ```
 
-## Офлайн-демо
+## Offline demo
 
-В публичном демо счёт создаётся в USD, выбор валюты отключён.
+The public demo creates accounts in USD and disables currency selection.

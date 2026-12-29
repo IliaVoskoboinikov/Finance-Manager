@@ -1,8 +1,10 @@
 # `:feature:analysis:impl`
 
+**English** · [Русский](README.ru.md)
+
 ## Responsibility
 
-Аналитика транзакций и графиков.
+Analyzes transactions and displays charts.
 
 ## Module dependency graph
 

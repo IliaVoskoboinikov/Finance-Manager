@@ -1,8 +1,10 @@
 # `:feature:splash-screen:impl`
 
+**English** · [Русский](README.ru.md)
+
 ## Responsibility
 
-Отображение и обработка стартового экрана приложения.
+Displays and handles the startup screen.
 
 ## Module dependency graph
 

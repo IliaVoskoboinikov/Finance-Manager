@@ -1,5 +1,7 @@
 # Testing Requirements
 
+**English** · [Русский](testing.ru.md)
+
 ## Frameworks
 *   **JUnit 4:** Standard for unit tests.
 *   **MockK:** For mocking dependencies.

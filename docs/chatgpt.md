@@ -193,5 +193,5 @@ PR monitoring and automatic resumption after usage limits depend on the client a
 | [AGENTS.md](../AGENTS.md) | Module map and project rules |
 | [Skills](../.agents/skills/) | Board, issue workflow and module scaffolding |
 | [Roles](../.codex/agents/) | Review and CI instructions |
-| [Codex setup](agents/codex.md) | Migration table, test selection and manual steps (Russian) |
+| [Codex setup](agents/codex.md) | Migration table, test selection and manual steps |
 | [CI](../.github/workflows/ci.yml) | Checks on GitHub |

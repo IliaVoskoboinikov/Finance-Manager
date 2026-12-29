@@ -1,22 +1,16 @@
-# Модули проекта
+# Project modules
 
-Ссылки на описания всех модулей проекта **Finance Manager**, сгруппированные по типам.
-Как модули зависят друг от друга и почему так разбиты — в [modularization.md](./modularization.md).
+**English** · [Русский](modules.ru.md)
 
-Каждый модуль содержит собственный `README.md`, где описаны его:
+Each module has an English `README.md` (`README.MD` in `app`) and a Russian `README.ru.md` describing responsibilities and dependencies. See [modularization](./modularization.md) for the rationale.
 
-- ответственность;
-- зависимости;
+## Application
 
----
-
-## Приложение
-
-- [app](../app/README.MD) — сборка всех модулей, корневая навигация, DI уровня приложения
+- [app](../app/README.MD) — assembles all modules, owns root navigation and app-level DI
 
 ---
 
-## Core-модули
+## Core modules
 
 - [core:common](../core/common/README.md)
 - [core:database](../core/database/README.md)
@@ -33,9 +27,9 @@
 
 ---
 
-## Feature-модули
+## Feature modules
 
-### Счета и операции
+### Accounts and transactions
 
 - [feature:my-accounts:api](../feature/my-accounts/api/README.md)
 - [feature:my-accounts:impl](../feature/my-accounts/impl/README.md)
@@ -52,7 +46,7 @@
 - [feature:analysis:api](../feature/analysis/api/README.md)
 - [feature:analysis:impl](../feature/analysis/impl/README.md)
 
-### Настройки и оформление
+### Settings and appearance
 
 - [feature:settings:api](../feature/settings/api/README.md)
 - [feature:settings:impl](../feature/settings/impl/README.md)
@@ -65,7 +59,7 @@
 - [feature:haptics:api](../feature/haptics/api/README.md)
 - [feature:haptics:impl](../feature/haptics/impl/README.md)
 
-### Авторизация, безопасность и система
+### Authentication, security and system
 
 - [feature:auth:api](../feature/auth/api/README.md)
 - [feature:auth:impl](../feature/auth/impl/README.md)
@@ -78,8 +72,8 @@
 
 ---
 
-## Вспомогательные модули
+## Supporting modules
 
-- [sync](../sync/README.md) — фоновая синхронизация через WorkManager
-- [lint](../lint/README.md) — кастомные правила Android Lint
-- [konsist](../konsist/README.md) — архитектурные тесты уровня классов (без продуктового кода)
+- [sync](../sync/README.md) — background synchronization with WorkManager
+- [lint](../lint/README.md) — custom Android Lint rules
+- [konsist](../konsist/README.md) — class-level architecture tests without production code

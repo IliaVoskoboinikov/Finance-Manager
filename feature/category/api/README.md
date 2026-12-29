@@ -1,8 +1,10 @@
 # `:feature:category:api`
 
+**English** · [Русский](README.ru.md)
+
 ## Responsibility
 
-Предоставление API для работы с категориями.
+Public API for categories.
 
 ## Module dependency graph
 

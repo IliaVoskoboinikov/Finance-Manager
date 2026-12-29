@@ -1,8 +1,10 @@
 # `:feature:haptics:impl`
 
+**English** · [Русский](README.ru.md)
+
 ## Responsibility
 
-Обеспечение тактильной обратной связи в приложении.
+Provides haptic feedback.
 
 ## Module dependency graph
 

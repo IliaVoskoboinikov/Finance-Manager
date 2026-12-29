@@ -1,8 +1,10 @@
 # `:feature:splash-screen:api`
 
+**English** · [Русский](README.ru.md)
+
 ## Responsibility
 
-Предоставление API для splash-screen.
+Public API for the splash screen.
 
 ## Module dependency graph
 

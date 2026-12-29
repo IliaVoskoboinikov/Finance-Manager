@@ -1,8 +1,10 @@
 # `:feature:design-app:api`
 
+**English** · [Русский](README.ru.md)
+
 ## Responsibility
 
-Предоставление API для фичи дизайна приложения.
+Public API for app design.
 
 ## Module dependency graph
 

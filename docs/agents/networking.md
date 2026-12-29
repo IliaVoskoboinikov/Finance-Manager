@@ -1,5 +1,7 @@
 # Networking
 
+**English** · [Русский](networking.ru.md)
+
 ## Retrofit Usage
 *   Define API interfaces (`*ApiService`) in the data module that uses them — `core:data` (`api/`) or
     `core:auth`. `core:network` only provides the OkHttp/Retrofit setup and interceptors.

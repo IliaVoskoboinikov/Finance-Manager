@@ -1,8 +1,10 @@
 # `:feature:haptics:api`
 
+**English** · [Русский](README.ru.md)
+
 ## Responsibility
 
-Предоставление API для тактильной обратной связи.
+Public API for haptic feedback.
 
 ## Module dependency graph
 

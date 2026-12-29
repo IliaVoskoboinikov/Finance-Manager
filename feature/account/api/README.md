@@ -1,8 +1,10 @@
 # `:feature:account:api`
 
+**English** · [Русский](README.ru.md)
+
 ## Responsibility
 
-Предоставление API для создания и редактирования счёта пользователя.
+Public API for creating and editing accounts.
 
 ## Module dependency graph
 

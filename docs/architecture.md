@@ -1,33 +1,26 @@
-# Архитектура
+# Architecture
 
-В этом документе описана архитектура приложения **Finance Manager**: его слои,
-ключевые модули и то, как данные проходят путь от локальной БД и сети до UI.
+**English** · [Русский](architecture.ru.md)
 
-## Цели и требования
+How Finance Manager organizes its layers and modules and moves data from the local database and network to the UI.
 
-Основные цели архитектуры:
+## Goals and requirements
 
-- следовать рекомендациям [Guide to app architecture](https://developer.android.com/jetpack/guide);
-- использовать понятные и широко принятые подходы (Clean Architecture + MVVM);
-- поддерживать мультимодульный проект и командную разработку;
-- упростить написание юнит‑ и интеграционных тестов;
-- сохранить разумное время сборки даже при росте проекта.
+- Follow the [Guide to app architecture](https://developer.android.com/jetpack/guide).
+- Use Clean Architecture and MVVM.
+- Support modular development and collaboration.
+- Simplify unit and integration testing.
+- Keep builds fast as the project grows.
 
-## Общая схема
+## Overview
 
-Архитектура проекта трёхслойная:
+- **Presentation** — Jetpack Compose screens, ViewModels and navigation.
+- **Domain** (`core:domain`) — use cases and domain models.
+- **Data** (`core:data`, `core:database`, `core:network`) — repositories, Room, DataStore and networking.
 
-- **UI / Presentation layer** — экраны Jetpack Compose, ViewModel, навигация.
-- **Domain layer** (`core:domain`) — бизнес‑логика в виде use case’ов и доменных моделей.
-- **Data layer** (`core:data`, `core:database`, `core:network`) — репозитории, Room, DataStore, сеть.
+Kotlin Flow implements unidirectional data flow. UI events travel down through ViewModel → UseCase → Repository. Data travels up through Repository → UseCase → ViewModel → UI.
 
-Используется реактивная модель с **unidirectional data flow**:
-
-- события от UI идут **вниз** (в ViewModel → UseCase → Repository);
-- данные поднимаются **вверх** (из Repository → UseCase → ViewModel → UI);
-- потоки реализованы через `Kotlin Flow`.
-
-### Общая схема потока данных
+### Data flow
 
 ```mermaid
 flowchart TB
@@ -64,147 +57,64 @@ flowchart TB
     ViewModel -->|" UiState "| Screen
 ```
 
-### Пример: экран "Мои счета"
+### Example: My accounts
 
-Упрощённая последовательность шагов при открытии экрана **My Accounts**:
+1. The user opens My Accounts.
+2. Navigation in `app` creates the Compose screen and `MyAccountsViewModel`.
+3. The ViewModel invokes `GetAccountsUseCase`.
+4. The use case calls `AccountRepository` in `core:data`.
+5. The repository reads `FinanceManagerDatabase` (Room) and initiates a network refresh.
+6. It returns `Flow<DomainResult<List<Account>>>`.
+7. The ViewModel maps domain data to `MyAccountsUiModel` and builds `MyAccountsUiState`.
+8. The screen collects `uiState` with `collectAsStateWithLifecycle()` and displays the account list.
 
-1. Пользователь открывает раздел "Мои счета" в приложении.
-2. Навигация в `app` модуле создаёт Compose‑экран и `MyAccountsViewModel`.
-3. `MyAccountsViewModel` вызывает use case `GetAccountsUseCase`.
-4. `GetAccountsUseCase` обращается к `AccountRepository` из `core:data`.
-5. `AccountRepository` читает данные из `FinanceManagerDatabase` (Room) и, инициирует обновление из сети.
-6. Репозиторий возвращает `Flow<DomainResult<List<Account>>>`.
-7. ViewModel маппит доменные модели в UI‑модели (`MyAccountsUiModel`) и формирует `MyAccountsUiState`.
-8. Compose‑экран подписывается на `uiState` через `collectAsStateWithLifecycle()` и отображает список
-   счетов.
+## Data layer
 
-## Слой данных
+The offline-first model uses Room as the source of truth and the network for synchronization.
 
-Data‑слой реализован как **offline‑first**: локальная БД (Room) является source of truth, а сеть
-используется для синхронизации.
+- `core:data` implements `AccountRepository`, `CategoryRepository`, `TransactionRepository`, `CurrencyRepository` and other domain contracts. It provides local and remote data sources and maps entities, DTOs and domain models.
+- `core:database` provides `FinanceManagerDatabase`, DAOs for accounts, categories and transactions, converters and migrations.
+- `core:network` configures `Retrofit` and `OkHttpClient`. `AuthInterceptor` supplies the API token, `NetworkConnectionInterceptor` checks connectivity, `RetryInterceptor` retries transient errors and `LoggingInterceptor` logs requests and responses. `NetworkMonitor` observes connectivity.
+- `DataStore` in `core:data`, `sync` and feature modules stores settings such as theme, language, sound, vibration and sync preferences.
 
-Основные модули:
+### Reading data
 
-- `core:data`
-    - реализация репозиториев для доменных интерфейсов:
-        - `AccountRepository`, `CategoryRepository`, `TransactionRepository`, `CurrencyRepository` и
-          т.д.;
-    - data sources (локальные и удалённые);
-    - маппинг между entity / dto / domain‑моделями.
+Repositories expose `Flow<T>` streams. Room and DataStore provide local data. Network failures leave the last valid data available to the UI.
 
-- `core:database`
-    - `FinanceManagerDatabase` (Room);
-    - DAO для сущностей (аккаунты, категории, транзакции);
-    - конвертеры типов и миграции.
+### Writing and synchronizing
 
-- `core:network`
-    - настройка `Retrofit` + `OkHttpClient`;
-    - набор `Interceptor`’ов:
-        - `AuthInterceptor` — подставляет API‑токен;
-        - `NetworkConnectionInterceptor` — проверка доступности сети;
-        - `RetryInterceptor` — повтор запросов при временных ошибках;
-        - `LoggingInterceptor` — логирование запросов/ответов;
-    - `NetworkMonitor` для отслеживания состояния сети.
+Repositories write through suspend methods and reconcile local and remote sources. Successful API responses update Room. The UI observes these updates. The `sync` module schedules background work with WorkManager, manages the interval through use cases and reports sync status to users.
 
-- `DataStore` (в `core:data`, `sync`, feature‑модулях)
-    - хранение пользовательских настроек:
-        - тема оформления,
-        - язык,
-        - звуки и вибрация,
-        - параметры синхронизации и т.п.
+## Domain layer
 
-### Чтение данных
+`core:domain` holds domain models (`Transaction`, `Account` and `Category`), repository interfaces and use cases such as `GetAccountsUseCase` and `GetCategoriesUseCase`.
 
-- Репозитории отдают **потоки** (`Flow<T>`), а не "снимки".
-- Источник истины — локальное хранилище (Room / DataStore).
-- Ошибки сети не ломают чтение из локальной БД — UI продолжает работать с последними валидными данными.
+The UI need not know whether data comes from a network, database or cache. Screens share business logic through use cases. Tests can mock repositories and check individual use case behavior.
 
-### Запись и синхронизация
+## Presentation layer
 
-- Запись выполняется через `suspend`‑методы репозиториев.
-- Репозитории отвечают за согласование локального и удалённого источников:
-    - при успешном запросе к API данные сохраняются в Room;
-    - UI получает обновления из локальной БД.
+Jetpack Compose UI spans three groups.
 
-Отдельный модуль `sync`:
+- `app` contains `MainActivity`, `App` (`Application` with `@HiltAndroidApp`), root navigation, bottom bar, feature graphs and shared state in `MainViewModel` and `UiState`.
+- `feature:*:impl` contains screens such as `MyAccountsScreen`, `HistoryScreen` and `SettingsScreen`, feature ViewModels, DI bindings for repositories and use cases, and local UI states.
+- `core:uikit` contains shared buttons, lists, TopBar, icons, themes and colors based on Material 3.
 
-- планирование фоновой синхронизации через WorkManager;
-- управление интервалом синка через use case’ы;
-- уведомления пользователя о статусе синхронизации.
+### UI state modeling
 
-## Доменный слой
+Immutable data classes describe concrete states such as `MyAccountsUiState.Success`. Sealed classes enumerate `Loading`, `Error`, `EmptyData` and `Success`.
 
-Модуль `core:domain` содержит:
+Repositories expose `Flow<DomainModel>`. Use cases combine or transform streams. ViewModels map domain models to UI state. Compose reads state and renders the screen.
 
-- **доменные модели** (`Transaction`, `Account`, `Category` и др.);
-- **контракты репозиториев** (интерфейсы без знания реализации);
-- **use case’ы**: `GetAccountsUseCase`, `GetCategoriesUseCase` и др.;
+### User actions
 
-Основные принципы:
+Compose components receive lambdas such as `onClick`, `onNavigateToX` and `onRetry`. They call ViewModel methods, which invoke use cases or repositories, update `UiState` via `MutableStateFlow` and trigger navigation or effects as needed. This makes data flow explicit and behavior predictable, simplifying tests and debugging.
 
-- UI не знает, откуда реально приходят данные (сеть / БД / кеш).
-- Повторно используем бизнес‑логику между экранами через общие use case’ы.
-- Удобное, точечное тестирование (моки репозиториев, проверка поведения use case’ов).
+## Navigation
 
-## Слой UI (presentation)
+Navigation 3 follows the `api` and `impl` split.
 
-UI‑слой реализован на **Jetpack Compose** и делится на:
+- `core:feature-api` and `feature:*:api` define contracts and `NavKey` instances with screen arguments as fields.
+- `feature:*:impl` implements screens and registers its `NavEntry` instances in the common `entryProvider`.
+- `app` assembles the graph from `Set<FeatureApi>` and owns the root stack and a separate stack for each bottom navigation tab.
 
-- `app` модуль
-    - `MainActivity`, `App` (`Application` с `@HiltAndroidApp`);
-    - навигация (root‑граф, bottom bar, графы фич);
-    - high‑level state (`MainViewModel` и общие `UiState`).
-
-- `feature:*:impl`
-    - экраны фич (например, `MyAccountsScreen`, `HistoryScreen`, `SettingsScreen`);
-    - ViewModel’и фич;
-    - DI‑модули с биндингом use case’ов и репозиториев;
-    - собственный UI‑state (sealed‑классы, data‑классы).
-
-- `core:uikit`
-    - общие компоненты (кнопки, списки, TopBar, иконки и т.п.);
-    - темы и цвета (Material 3‑базис + кастомизация).
-
-### Моделирование UI state
-
-Для состояния экранов используются:
-
-- **Immutable data‑классы** для конкретного состояния (например, `MyAccountsUiState.Success`);
-- **sealed‑классы** для описания всех вариантов (`Loading`, `Error`, `EmptyData`, `Success`).
-
-Паттерн:
-
-- репозитории → `Flow<DomainModel>`;
-- use case’ы комбинируют/трансформируют потоки;
-- ViewModel маппит доменные модели в UI‑state;
-- Compose‑экран читает state и рендерит UI.
-
-### Обработка пользовательских действий
-
-- Compose‑компоненты получают лямбды (`onClick`, `onNavigateToX`, `onRetry`).
-- Эти лямбды вызывают методы ViewModel.
-- ViewModel:
-    - вызывает соответствующие use case’ы / репозитории;
-    - обновляет `UiState` (через `MutableStateFlow` / `MutableStateFlow` внутри);
-    - триггерит навигацию / отправку эффектов при необходимости.
-
-Такой подход обеспечивает:
-
-- явный и легко отслеживаемый поток данных;
-- предсказуемость поведения (UDF);
-- удобство для тестирования и отладки.
-
-## Навигация
-
-Навигация построена на **Navigation 3** и следует тому же разделению `api` / `impl`:
-
-- `core:feature-api` и `feature:*:api` содержат общие контракты и навигационные ключи
-  (`NavKey`, аргументы экрана — поля ключа);
-- `feature:*:impl` реализует сами экраны и регистрирует свои `NavEntry` в общем
-  `entryProvider`;
-- `app` связывает всё вместе: собирает граф из `Set<FeatureApi>` и владеет двумя back stack —
-  корневым и отдельным на каждую вкладку нижней навигации.
-
-Каждая фича определяет свой API‑контракт (ключи и их аргументы) в `api`‑модуле и реализацию
-экранов в `impl`, что уменьшает связность между фичами и облегчает рефакторинг.
-Подробности — [`navigation3.md`](./navigation3.md).
+Each feature separates its keys and arguments in `api` from screen implementations in `impl`. This reduces coupling and simplifies refactoring.

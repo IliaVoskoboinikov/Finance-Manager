@@ -1,8 +1,10 @@
 # `:feature:settings:impl`
 
+**English** · [Русский](README.ru.md)
+
 ## Responsibility
 
-Реализация экрана и логики настроек приложения.
+Implements the app settings screen and its logic.
 
 ## Module dependency graph
 
@@ -50,6 +52,6 @@ graph TB
     classDef android-library fill: #9BF6FF, stroke: #000, stroke-width: 2px, color: #000;
 ```
 
-## Офлайн-демо
+## Offline demo
 
-Оба демопакета скрывают синхронизацию и показывают локальную политику конфиденциальности в разделе «О программе».
+Both demo packages hide synchronization and show the local privacy policy under **About**.

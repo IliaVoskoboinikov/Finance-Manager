@@ -1,22 +1,16 @@
 # `:sync`
 
+**English** · [Русский](README.ru.md)
+
 ## Responsibility
 
-Служба синхронизации данных приложения.
+Application data synchronization.
 
-- `SyncWorker` запускается только на открытых локальных данных: база уровня PIN заперта или ключ
-  утерян — `Result.success()` без работы (`retry()` дал бы шторм повторов на закрытой базе).
-  Воркер в свежем процессе ждёт конца инициализации ключей.
-- `SyncInitializer` планирует периодический синк и запускает разовый **при каждом** переходе
-  данных в `Open`: на уровне PIN это каждая разблокировка. См.
-  [docs/encryption.md](../docs/encryption.md).
-- `WorkManagerSyncScheduler` задаёт обоим запросам backoff `EXPONENTIAL` от
-  `OutboxRetryPolicy.BASE_DELAY_MILLIS`: синк просит повтор и тогда, когда запись очереди ждёт
-  своего backoff, и повтор не должен приходить раньше её срока. См.
-  [docs/outbox.md](../docs/outbox.md#отложенные-записи).
+- `SyncWorker` runs only while local data is open. If a PIN-level database is locked or the key is lost, it returns `Result.success()` without work. `retry()` would cause repeated attempts on a closed database. In a fresh process the worker waits for key initialization.
+- `SyncInitializer` schedules periodic sync and a one-time run on each transition to `Open`, including every PIN unlock. See [encryption](../docs/encryption.md).
+- `WorkManagerSyncScheduler` sets `EXPONENTIAL` backoff for both requests starting at `OutboxRetryPolicy.BASE_DELAY_MILLIS`. Sync requests a retry even when an outbox entry is waiting for its own backoff. The next run should respect that deadline. See [deferred entries](../docs/outbox.md#postponed-entries).
 
-Строки foreground-уведомления синка (имя и описание канала, заголовок) лежат в ресурсах модуля
-(`res/values`, `res/values-ru`).
+The sync foreground notification strings (channel name, description and title) live in `res/values` and `res/values-ru`.
 
 ## Module dependency graph
 

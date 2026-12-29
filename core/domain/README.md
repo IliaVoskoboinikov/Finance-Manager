@@ -1,28 +1,25 @@
 # `:core:domain`
 
+**English** · [Русский](README.ru.md)
+
 ## Responsibility
 
-Бизнес-логика и модели предметной области приложения.
+Business logic and domain models.
 
-Доступ к локальным данным описан без Android и без ключей: `LocalDataState` (открыты, заперты
-PIN-кодом, ключ утерян), поколение данных (`ObserveLocalDataGenerationUseCase`: растёт при каждом
-стирании), `DataProtectionLevel`, результаты разблокировки и смены защиты,
-репозитории `LocalDataAccessRepository` и `DataProtectionRepository`. Реализации — в
-`:core:data`, дизайн — [docs/encryption.md](../../docs/encryption.md).
+The local data contract is independent of Android and keys. It defines `LocalDataState` (open, PIN-locked or key lost), the data generation (`ObserveLocalDataGenerationUseCase`, incremented on every wipe), `DataProtectionLevel`, unlock and protection-change results and the `LocalDataAccessRepository` and `DataProtectionRepository` interfaces. See `:core:data` for implementations and [encryption](../../docs/encryption.md) for the design.
 
-`utli/UiDateFormatter` переводит `Instant` в строки для экрана в зоне и локали устройства.
-Отдельно он умеет менять у момента дату или время суток (`withDate`, `withTime`). Обратного
-разбора строк в нём нет намеренно: строки обрезаны до минут.
+`utli/UiDateFormatter` formats `Instant` for display using the device's time zone and locale. `withDate` and `withTime` change the date or time separately. The formatter deliberately avoids parsing display strings back because they omit seconds.
 
-`FormDraft` и `FormDraftRepository` описывают локальный ввод и атомарное завершение
-форм счёта и операции. Жизненный цикл описан в [документации](../../docs/form-drafts.md).
-Поле `moneyCurrencyId` хранит валюту введённого числа независимо от валюты счёта.
+`FormDraft` and `FormDraftRepository` model local input and atomic completion of
+account and transaction forms. See the [draft lifecycle](../../docs/form-drafts.md).
+`moneyCurrencyId` stores the currency of the entered amount independently of the account currency.
 
-В `GetTransactionsByPeriodUseCase` итог получает валюту отобранных операций, если она одна
-и известна. Для пустого списка, неизвестной валюты или нескольких валют используется выбранная
-валюта. Пересчёт по курсу пока отсутствует ([FM-67](https://github.com/IliaVoskoboinikov/Finance-Manager/issues/67)).
+`GetTransactionsByPeriodUseCase` uses the filtered transactions' currency for the total
+when they share a single known currency. For an empty list, an unknown currency or
+multiple currencies, it uses the selected currency. Exchange rate conversion is pending
+([FM-67](https://github.com/IliaVoskoboinikov/Finance-Manager/issues/67)).
 
-DemoMode определяет режим по точному имени пакета. DemoConfig передаёт его через Hilt.
+`DemoMode` identifies the mode by the exact package name. `DemoConfig` provides it through Hilt.
 
 ## Module dependency graph
 

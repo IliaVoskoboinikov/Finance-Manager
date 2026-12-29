@@ -1,128 +1,91 @@
-# Шифрование локальных данных
+# Local data encryption
 
-Локальная база (`finance_manager_db.db`) **всегда** зашифрована SQLCipher. Пользователь выбирает
-не «шифровать или нет», а **чем закрыт ключ базы** — это и есть уровень защиты. Смена уровня
-перезаворачивает 32 байта ключа и не трогает саму базу, поэтому она мгновенна при любом объёме
-данных.
+**English** · [Русский](encryption.ru.md)
 
-| Уровень | Как хранится ключ базы (DEK) | Что видит пользователь | Фоновый синк |
+SQLCipher always encrypts the local database (`finance_manager_db.db`). The protection level determines how the database key is protected. Switching levels rewraps the 32-byte key without rewriting the database, regardless of its size.
+
+| Level | Database key (DEK) storage | User experience | Background sync |
 |---|---|---|---|
-| **L0** «Без защиты ключа» (`NONE` / `OPEN`) | как есть, рядом с базой | ничего | работает |
-| **L1** «Ключ устройства» (`DEVICE`) — по умолчанию | завёрнут неизвлекаемым ключом Keystore | ничего | работает |
-| **L2** «PIN-код» (`PIN`) | завёрнут ключом из PIN, а снаружи — ключом Keystore | база открывается только по PIN или отпечатку | **нет**: синк только пока приложение открыто |
+| **L0** Unprotected key (`NONE` / `OPEN`) | Raw key next to the database | No prompt | Available |
+| **L1** Device key (`DEVICE`), default | Wrapped with a non-exportable Keystore key | No prompt | Available |
+| **L2** PIN (`PIN`) | Wrapped with a PIN-derived key, then with Keystore | PIN or fingerprint required | Only while the app is open |
 
-Имена уровней в домене — `DataProtectionLevel.NONE / DEVICE / PIN`, в `core:security` —
-`KeyLevel.OPEN / DEVICE / PIN`; сопоставляет их `ProtectionLevelMapper` в `core:data`.
+`ProtectionLevelMapper` in `core:data` maps `DataProtectionLevel.NONE / DEVICE / PIN` to `KeyLevel.OPEN / DEVICE / PIN` in `core:security`.
 
 ---
 
-## 1. Модель угроз
+## 1. Threat model
 
-| Угроза | L0 | L1 | L2 |
+| Threat | L0 | L1 | L2 |
 |---|:-:|:-:|:-:|
-| Скопирован файл базы (без остальных файлов приложения) | ✅ | ✅ | ✅ |
-| Скопированы все файлы приложения (эксплойт, криминалистика, перенос на другое устройство) | ❌ | ✅ | ✅ |
-| Чужой человек с разблокированным телефоном открывает приложение | ❌¹ | ❌¹ | ✅ |
-| Перебор PIN через интерфейс | — | — | ✅ паузы + стирание |
-| Кнопка «Забыли PIN?» как обход | — | — | ✅ стирание + выход из аккаунта² |
-| Root с доступом к Keystore приложения | ❌ | ❌ | ❌³ |
-| Дамп памяти процесса | ❌ | ❌ | частично⁴ |
+| Database file copied alone | ✅ | ✅ | ✅ |
+| All app files copied (exploit, forensics or transfer) | ❌ | ✅ | ✅ |
+| Someone opens the app on an unlocked phone | ❌¹ | ❌¹ | ✅ |
+| PIN guessing through the UI | — | — | ✅ Delays and wipe |
+| Bypass using **Forgot PIN?** | — | — | ✅ Wipe and sign out² |
+| Root with access to the app's Keystore | ❌ | ❌ | ❌³ |
+| Process memory dump | ❌ | ❌ | Partial⁴ |
 
-¹ Если задан PIN, его спрашивает UI-замок, но база при этом уже открыта — это защита интерфейса,
-а не данных.
-² Защищены **локальные** данные. После стирания данные залогиненного пользователя вернутся с
-сервера при повторном входе — то есть уровень L2 не сильнее защиты аккаунта. Если на телефоне уже
-выполнен вход в аккаунт Яндекса, повторный вход по SSO может занять одно нажатие: L2 защищает от
-того, кто держит телефон, но не от того, кто владеет аккаунтом.
-³ С root можно вызывать Keystore от имени приложения, а четырёхзначный PIN — это 10 000
-вариантов. От root локальное шифрование не защищает принципиально.
-⁴ Ключ затирается после открытия базы и при её закрытии, но JVM и нативная часть SQLCipher не
-гарантируют отсутствие копий в памяти — это best effort. Замороженный системой процесс держит
-базу открытой до возвращения в приложение или смерти процесса (см. раздел 6.4).
+¹ A configured PIN protects the UI while the database remains open.
+
+² Protection covers local data. After a wipe, a signed-in user's data returns from the server at the next login. L2 is only as strong as account security. If Yandex is already signed in, SSO may take a single tap. L2 protects against someone holding the phone, subject to account access.
+
+³ Root can invoke Keystore as the app. A four-digit PIN has 10,000 possibilities. Local encryption cannot protect against root.
+
+⁴ The key is cleared after opening the database and on close. The JVM and native SQLCipher may retain copies. A process frozen by the system keeps the database open until the app resumes or the process dies (section 6.4).
 
 ---
 
-## 2. Схема ключей (envelope)
+## 2. Key wrapping
 
 ```mermaid
 flowchart TD
-    DEK["DEK — 32 случайных байта<br/>готовый ключ SQLCipher"]
-    DB[("finance_manager_db.db<br/>всегда зашифрован")]
+    DEK["DEK — 32 random bytes<br/>raw SQLCipher key"]
+    DB[("finance_manager_db.db<br/>always encrypted")]
     DEK -->|"x'…' raw key"| DB
 
-    DEK --> L0["L0: DEK лежит в наборе ключей как есть"]
+    DEK --> L0["L0: raw DEK in keyset"]
     DEK --> L1["L1: AES-GCM(Keystore db_kek_device_…, DEK)"]
-    DEK --> IN["внутренний слой:<br/>AES-GCM(PBKDF2(PIN, соль), DEK)"]
-    IN --> L2["L2: AES-GCM(Keystore db_kek_pin_…, внутренний слой)"]
-    DEK --> BIO["L2 + биометрия:<br/>AES-GCM(Keystore db_kek_bio_…, DEK)"]
+    DEK --> IN["inner layer:<br/>AES-GCM(PBKDF2(PIN, salt), DEK)"]
+    IN --> L2["L2: AES-GCM(Keystore db_kek_pin_…, inner layer)"]
+    DEK --> BIO["L2 + biometrics:<br/>AES-GCM(Keystore db_kek_bio_…, DEK)"]
 ```
 
-### Почему Keystore — снаружи, а PIN — внутри
+### Why Keystore wraps the PIN layer
 
-```
-неверно:  хранится = AES-GCM(PIN-ключ,  AES-GCM(Keystore, DEK))
-верно:    хранится = AES-GCM(Keystore,  AES-GCM(PIN-ключ,  DEK))
-```
+The device-bound outer layer protects the PIN verification step. `DekEnvelope` distinguishes a failed outer layer (`KeyUnavailableException` for a missing key or damaged data) from an incorrect PIN at the inner layer.
 
-В неверном варианте внешний слой снимается одним PIN-ключом, а тег GCM сразу говорит, угадан ли
-PIN: скопировав файлы, все 10 000 PIN можно проверить **офлайн, без телефона**, за секунды. В
-верном до слоя с PIN не добраться без неизвлекаемого ключа конкретного устройства — каждая
-попытка требует телефона и проходит через счётчик попыток. Отсюда и различие ошибок в
-`DekEnvelope`: сбой внешнего слоя — `KeyUnavailableException` (ключ потерян или данные испорчены),
-сбой внутреннего — неверный PIN.
+### Keystore keys
 
-### Ключи Keystore
+All use AES-256-GCM with random IVs supplied by Keystore. Each wrap gets a new alias (`<prefix>_<uuid>`). The common `db_kek_` prefix identifies orphaned keys.
 
-Все — AES-256-GCM, случайный IV задаёт сам Keystore. **Каждое заворачивание получает новый
-алиас** (`<префикс>_<uuid>`), общий префикс — `db_kek_`: по нему находятся осиротевшие ключи.
-
-| Префикс | Уровень | Параметры | Почему так |
+| Prefix | Level | Parameters | Rationale |
 |---|---|---|---|
-| `db_kek_device` | L1 | без аутентификации пользователя | фоновый синк открывает базу без участия пользователя |
-| `db_kek_pin` | L2 | `setUnlockedDeviceRequired(true)` (API 28+) | на L2 фонового синка и так нет; на заблокированном экране ключ недоступен |
-| `db_kek_bio` | L2 + биометрия | `setUserAuthenticationRequired(true)`, аутентификация на **каждую** операцию, только `BIOMETRIC_STRONG`, `setInvalidatedByBiometricEnrollment(true)` | только так биометрия действительно выдаёт ключ, а не просто разрешает показать экран |
+| `db_kek_device` | L1 | No user authentication | Background sync can open the database |
+| `db_kek_pin` | L2 | `setUnlockedDeviceRequired(true)` on API 28+ | Key unavailable on a locked screen |
+| `db_kek_bio` | L2 with biometrics | `setUserAuthenticationRequired(true)` for every operation, `BIOMETRIC_STRONG` only, `setInvalidatedByBiometricEnrollment(true)` | Authentication releases the key for use |
 
-`setUnlockedDeviceRequired` не везде работает (нет безопасной блокировки экрана, баги прошивок).
-Тогда `AndroidKeystoreKeys` создаёт ключ L2 без этого флага: это по-прежнему неизвлекаемый ключ,
-просто доступный и на заблокированном экране. Отсутствующий или инвалидированный ключ **никогда не
-пересоздаётся молча** — для ключа базы это означало бы безвозвратную потерю данных; вместо этого
-состояние `KeyLost` и экран восстановления.
+On devices without a secure lock or with firmware issues, `AndroidKeystoreKeys` may create the L2 key without `setUnlockedDeviceRequired`. It remains non-exportable but can be used while the device is locked. A missing or invalidated database key leads to `KeyLost` and recovery. Silent recreation would lose the data permanently.
 
-### Готовый ключ вместо парольной фразы
+### Raw key instead of a passphrase
 
-SQLCipher получает DEK литералом `x'<64 hex>'` (`RawKey`): парольную фразу он прогоняет через
-собственный PBKDF2 на каждом открытии. Строка собирается сразу в `ByteArray`, минуя `String`
-(строку нельзя затереть), исходный ключ затирается сразу после сборки, а сама фраза — при закрытии
-базы.
+`RawKey` supplies SQLCipher with the DEK as `x'<64 hex>'`. A passphrase would trigger SQLCipher's PBKDF2 on each open. Build the literal in a wipeable `ByteArray` instead of `String`. Clear the original key after building it and clear the literal at close.
 
-### Ключ из PIN
+### PIN-derived key
 
-`PinKeyDerivation` — PBKDF2-HMAC-SHA256 с **собственной** солью (не солью хеша PIN: ключ и хеш
-не должны совпадать ни при каких условиях). Число итераций хранится в наборе ключей рядом с солью,
-поэтому его можно поднять позже без миграции: старые наборы разворачиваются со своим значением.
-Стойкость L2 даёт не число итераций, а внешний слой Keystore — итерации лишь удорожают перебор на
-уже взломанном устройстве.
+`PinKeyDerivation` uses PBKDF2-HMAC-SHA256 with a separate salt from the PIN hash. Store the iteration count alongside the salt so new keysets can use a higher count without migration. The Keystore layer provides device binding.
 
 ---
 
-## 3. Набор ключей (keyset)
+## 3. Keyset
 
-Всё, что нужно для разворачивания DEK, хранится в Preferences DataStore
-`noBackupFilesDir/security/keyset.preferences_pb` (`KeysetStore` → `DataStoreKeysetStore`):
-уровень, открытый ключ (L0) или завёрнутый блоб с алиасом, соль и итерации PIN, биометрическая
-копия. В том же файле, но отдельными ключами, — учёт неверных PIN (`PinAttempts`): запись набора
-его не трогает.
+`KeysetStore` and `DataStoreKeysetStore` store the level, raw L0 key or wrapped blob with alias, PIN salt and iterations, and biometric copy in Preferences DataStore at `noBackupFilesDir/security/keyset.preferences_pb`. `PinAttempts` uses separate keys in the same file. Updating the keyset preserves the counter.
 
-- **Атомарность.** DataStore переписывает файл целиком через временный файл и переименование —
-  одна транзакция `edit` означает атомарную запись всего набора.
-- **`noBackupFilesDir`.** Система не включает каталог ни в облачный бэкап, ни в перенос на новое
-  устройство: завёрнутые ключи там бесполезны (ключи Keystore не переезжают), а открытый ключ L0
-  попадать туда не должен.
-- **Порча.** Испорченное значение внутри файла — `KeyUnavailableException`, а не `null` (иначе
-  выглядело бы как первый запуск). Испорченный файл целиком DataStore заменяет пустым; пустой
-  набор рядом с существующей базой хранилище трактует как потерю ключа.
+- DataStore replaces the whole file via a temporary file and rename. One `edit` atomically writes the keyset.
+- `noBackupFilesDir` excludes cloud backup and device transfer. Keystore keys cannot move with the wrapped data. The raw L0 key must also stay local.
+- A corrupt value raises `KeyUnavailableException` instead of returning `null`. A wholly corrupt file is replaced with an empty one. An empty keyset beside an existing database means the key is lost.
 
-### Смена набора без потери данных
+### Replacing the keyset without losing data
 
 ```mermaid
 sequenceDiagram
@@ -132,166 +95,116 @@ sequenceDiagram
     participant C as VaultCore
     participant St as KeysetStore
 
-    S->>E: развернуть DEK текущим набором
-    S->>E: завернуть DEK под новый уровень
-    E->>KS: создать ключ с новым алиасом
-    S->>C: verify — новый набор разворачивается в тот же DEK?
-    alt нет
-        C->>KS: удалить новые ключи
-        C-->>S: Failed, прежний набор цел
-    else да
-        C->>St: записать набор атомарно
-        C->>KS: удалить ключи прежнего набора
+    S->>E: unwrap DEK using current keyset
+    S->>E: wrap DEK for new level
+    E->>KS: create key with new alias
+    S->>C: verify — does new keyset yield the same DEK?
+    alt no
+        C->>KS: remove new keys
+        C-->>S: Failed, old keyset intact
+    else yes
+        C->>St: write keyset atomically
+        C->>KS: remove previous keys
     end
 ```
 
-Процесс умер до записи — действует старый набор, после — новый. Ключи Keystore, на которые не
-ссылается сохранённый набор, удаляются при следующем старте (`VaultCore.deleteOrphans`).
-Уникальный алиас на каждое заворачивание нужен именно здесь: ключ нового набора никогда не
-перезаписывает ключ действующего — в том числе при смене PIN, где уровень не меняется.
+If the process dies before the write, the old keyset remains valid. Afterward the new one applies. `VaultCore.deleteOrphans` removes unreferenced keys on the next launch. Unique aliases keep new wraps from overwriting active keys, including PIN changes at the same level.
 
 ---
 
-## 4. `DatabaseHolder` — база, которую можно закрыть
+## 4. `DatabaseHolder` — a database that can close
 
-Раньше база и все DAO были `@Singleton` и создавались при сборке графа Hilt. На L2 базу нельзя
-открыть до ввода PIN, а после закрытия синглтоны держали бы мёртвый экземпляр. Поэтому базу
-выдаёт холдер (`core:database`, реализация `RoomDatabaseHolder`):
+Previously Hilt created the database and DAOs as `@Singleton` instances. L2 requires a PIN before opening and those singletons would retain closed instances. `RoomDatabaseHolder` in `core:database` provides access instead.
 
 ```kotlin
 interface DatabaseHolder {
     val state: StateFlow<DatabaseState>          // CLOSED / OPEN / CLOSING
 
     suspend fun open(key: ByteArray)
-    suspend fun close()                           // ждёт окончания текущих операций
-    suspend fun wipe()                            // закрыть и удалить файлы
+    suspend fun close()                           // Wait for active operations
+    suspend fun wipe()                            // Close and remove files
 
     suspend fun <T> withDatabase(block: suspend (FinanceManagerDatabase) -> T): T
     fun <T> observe(block: (FinanceManagerDatabase) -> Flow<T>): Flow<T>
-    suspend fun <T> bindToCurrentData(block: suspend () -> T): T  // из DataGenerationGuard
+    suspend fun <T> bindToCurrentData(block: suspend () -> T): T  // From DataGenerationGuard
 }
 ```
 
-- **Холдер ничего не знает о ключах** — получает готовые байты. Поэтому у `core:database` нет
-  зависимости от `core:security`.
-- **Аренды.** `withDatabase` держит базу открытой до конца блока; `close()` сначала перестаёт
-  выдавать новые аренды (`CLOSING`), затем ждёт, пока закончатся текущие, и только потом
-  закрывает. Проверка «база открыта» и захват аренды атомарны. Закрывать базу под нагрузкой
-  нельзя: Room после `close()` бросает `JobCancellationException`, неотличимый от штатной отмены
-  корутины. Вызов на закрытой базе — `DatabaseLockedException`.
-- **Вложенные вызовы.** Аренда лежит в контексте корутины: репозиторий внутри транзакции работает
-  с той же базой без новой аренды. Менять жизненный цикл базы изнутри аренды запрещено — закрытие
-  ждало бы само себя.
-- **`observe`** молчит, пока база закрыта, и переподписывается на новый экземпляр после открытия:
-  экраны переживают блокировку без пересоздания подписок.
-- **Поколение данных.** `wipe()` начинает новое поколение (и для запертой базы тоже);
-  `bindToCurrentData` кладёт в контекст корутины текущее, а аренда для привязанной работы сверяет
-  его в той же атомарной секции, что и «база открыта», — иначе `StaleDataException`. Запирание и
-  открытие (L2) поколение не меняют: данные те же. Зачем — §6.6, «Выход посреди синка».
-- **DAO больше не инжектятся.** Источники данных и `RoomTransactionRunner` берут базу через
-  холдер на каждый вызов.
-- **Фабрика инжектится** (`DatabaseFactory`): в приложении — `SqlCipherDatabaseFactory`, в
-  Robolectric-тестах — обычный SQLite (нативная библиотека SQLCipher в JVM не загрузится).
-  `SqlCipherDatabaseFactory` — тонкий адаптер: открывает файл сразу, чтобы неверный ключ всплыл
-  при открытии, а не в первом запросе, и проверяется инструментальным тестом.
+- The holder receives key bytes without depending on `core:security`.
+- `withDatabase` holds a lease until the block ends. `close()` enters `CLOSING`, refuses new leases, waits for current operations and then closes. The open check and lease acquisition are atomic. Closing during work could cause `JobCancellationException` indistinguishable from normal cancellation. Closed databases raise `DatabaseLockedException`.
+- Nested calls share a lease via the coroutine context. Never change the database lifecycle inside a lease because closing would wait for itself.
+- `observe` waits silently while closed and resubscribes to the new instance after reopening.
+- `wipe()` starts a new data generation even when locked. `bindToCurrentData` records the generation in the coroutine context. Lease acquisition checks it atomically with the open state and raises `StaleDataException` on mismatch. L2 locking and unlocking retain the generation. See section 6.6.
+- Data sources and `RoomTransactionRunner` obtain the database for each call. DAOs are no longer injected.
+- Inject `DatabaseFactory`. The app uses `SqlCipherDatabaseFactory`, while Robolectric uses SQLite because the native SQLCipher library cannot load on the JVM. The adapter opens the file immediately to surface wrong keys before the first query. Instrumentation tests cover it.
 
-Провайдер холдера живёт в `core:data` (`LocalDataModule`): холдеру нужен `@IoDispatcher` из
-`core:common`, а ребро `core:database → core:common` превысило бы допустимую высоту графа модулей.
+`LocalDataModule` in `core:data` provides the holder. It needs `@IoDispatcher` from `core:common`. Adding `core:database → core:common` would exceed the graph height limit.
 
 ---
 
-## 5. Состояния данных
+## 5. Data states
 
-Хранилище ключей (`LocalDataVault` + `VaultCore` в `core:data`) публикует `LocalDataState`;
-`MainActivity` строит главный экран **только** в состоянии `Open`.
+`LocalDataVault` and `VaultCore` in `core:data` publish `LocalDataState`. `MainActivity` builds the main screen only in `Open`.
 
 ```mermaid
 stateDiagram-v2
     [*] --> Initializing
-    Initializing --> Open: L0/L1 — ключ без участия пользователя
-    Initializing --> Open: первый запуск — новый DEK, уровень L1
+    Initializing --> Open: L0/L1 — key without user interaction
+    Initializing --> Open: first launch — new DEK, L1
     Initializing --> Locked: L2
-    Initializing --> KeyLost: ключ недоступен
-    Locked --> Open: верный PIN или биометрия
-    Locked --> Open: 10-я ошибка / «забыл PIN» — стирание, выход из аккаунта
-    Open --> Locked: L2 — 5 минут в фоне
-    Open --> Open: выход из аккаунта — крипто-стирание
-    KeyLost --> Initializing: «Попробовать снова»
-    KeyLost --> Open: «Удалить данные» — новая база на L1
+    Initializing --> KeyLost: key unavailable
+    Locked --> Open: correct PIN or biometrics
+    Locked --> Open: tenth failure or forgotten PIN — wipe and sign out
+    Open --> Locked: L2 — 5 minutes in background
+    Open --> Open: logout — crypto-erasure
+    KeyLost --> Initializing: Retry
+    KeyLost --> Open: Delete data — fresh L1 database
 ```
 
-| Состояние | Что показывает `MainActivity` (`LocalDataGate`) |
+| State | `MainActivity` via `LocalDataGate` |
 |---|---|
-| `Initializing` (или ещё не прочитано, задан ли PIN) | пустой фон — главный экран не строится, чтобы не мелькнуть до замка |
-| `Locked(biometricEnabled)` | `PinLockScreen`: PIN, кнопка биометрии, «Забыли PIN?» |
-| `KeyLost` | `KeyLostScreen`: повторить или стереть |
-| `Open` + PIN задан и не введён в этой сессии | `PinLockScreen` — UI-замок (как и до шифрования) |
+| `Initializing` or PIN setting pending | Blank background to avoid showing data before the lock |
+| `Locked(biometricEnabled)` | `PinLockScreen` with PIN, biometrics and recovery |
+| `KeyLost` | `KeyLostScreen` with retry or wipe |
+| `Open` with a configured PIN not entered this session | `PinLockScreen` as a UI lock |
 | `Open` | `RootNavDisplay` |
 
-Замок и экран потери ключа **заменяют** граф — под ними он не строится. Но выбор экрана рисует
-`LocalDataHost`: он держит saveable-состояние графа (стеки, ввод) в `rememberSaveableStateHolder`,
-а ViewModel экранов — в отдельном хранилище `MainGraphViewModel`, поэтому после разблокировки
-пользователь возвращается на тот же экран с тем же стеком (и после «Попробовать снова» на
-`KeyLost`, если ключ прочитался).
+The lock and recovery screens replace the graph. `LocalDataHost` retains stacks and input in `rememberSaveableStateHolder` and ViewModels in `MainGraphViewModel`. Unlock or successful recovery restores the previous screen and stack.
 
-Если данные стёрли, пока граф скрыт, сессия графа сбрасывается целиком — и состояние, и
-ViewModel: иначе первый кадр поднял бы стек и ViewModel со стёртыми данными. Стирание
-распознаётся по **поколению данных**: `VaultCore.generation` растёт в `LocalDataVault.wipe()`
-до уничтожения набора ключей (оборванное отменой стирание не должно оставить держателей прежних
-данных на старом поколении; лишний сброс навигации безопаснее пропущенного) — через него
-проходит любое стирание («Забыли PIN», 10-я ошибка, восстановление после `KeyLost`, выход из
-аккаунта, в том числе фоновый по истёкшей сессии, при котором PIN остаётся). `MainGraphViewModel`
-помнит поколение, на котором построена сессия; сессия другого поколения устарела, и пока
-`LocalDataHost` её не сбросил, граф не строится. Устаревшей считается и сессия графа, который
-скрывается в том же кадре: стирание могло пройти, пока Activity была в фоне и не перерисовывалась,
-— ViewModel стёртых данных не ждут разблокировки. Ни `LocalDataState` (база остаётся `Open`), ни
-событие `PinLockEvent.Wiped` для этого не годятся: гейт открывает уже само снятие PIN, раньше
-события, а фоновый выход события не шлёт.
+Wiping while the graph is hidden resets state and ViewModels before the next frame. `VaultCore.generation` increments in `LocalDataVault.wipe()` before destroying the keyset. Even interrupted cleanup invalidates previous holders. This covers forgotten PIN, the tenth error, recovery and logout, including background session expiry with a retained PIN.
 
-Стирание при графе, который остаётся на экране, сессию не сбрасывает — иначе пользователя
-выкинуло бы с экрана. Выход из аккаунта уводит стек на авторизацию, и Nav3 чистит ViewModel снятых
-экранов. Очистка без выхода (гость при входе отказался объединять данные) стеки и ViewModel не
-трогает: списки переподпишутся на новую базу, а загруженные один раз сущности останутся как были.
+`MainGraphViewModel` records the generation of its session. `LocalDataHost` prevents rendering an obsolete graph until reset. This includes a graph hidden in the same frame after a wipe while the Activity was in the background. `LocalDataState` may remain `Open`. `PinLockEvent.Wiped` is too late when removing the PIN opens the gate, and background logout sends no such event.
 
-Поколение живёт в процессе, а сохранённое состояние Activity — дольше: если данные стёрли в фоне
-после последнего сохранения и процесс умер, новый процесс восстановит стек прежней сессии (ключи
-экранов, но не данные — база уже новая), пока `RootNavDisplay` не уведёт на авторизацию.
+A wipe while the graph remains visible does not reset the session. Logout returns to authentication and Navigation 3 clears removed ViewModels. Declining a guest merge keeps stacks and ViewModels. Lists resubscribe to the new database, while one-shot entities retain their previous values.
 
-ViewModel скрытого графа держат в памяти то, что показывали экраны, и под `DATA_LOCK` (база уровня
-PIN закрыта автозамком) — так было и до сохранения графа: Nav3 не чистит ViewModel, когда весь
-`NavDisplay` уходит из композиции.
+Generation is process-local. After a background wipe and process death, saved Activity state can restore old navigation keys until `RootNavDisplay` redirects to sign-in. The database is already new.
 
-«Замок пройден» хранит `AppLockViewModel`, а не `rememberSaveable`: состояние переживает
-пересоздание Activity (тема, шрифт), но не смерть процесса. Сохранённое состояние Activity система
-восстанавливает и в новом процессе — с `rememberSaveable` замок пропускался после того, как
-приложение выгрузили из памяти в фоне (проверено на эмуляторе: восстановление из «Недавних»
-открывало главный экран без PIN). Сброс при уходе в фон синхронный: гейт читает состояние
-напрямую, и главный экран не мелькает кадр до замка. PIN, созданный в настройках при открытом
-приложении, замок не включает — его только что ввели дважды.
+Hidden graph ViewModels retain displayed data in memory during `DATA_LOCK`. Navigation 3 does not clear them when the whole `NavDisplay` leaves composition.
 
-Все операции с ключами идут строго по одной (`VaultCore.exclusive`: мьютекс + `@IoDispatcher`).
+`AppLockViewModel` stores the unlocked state across Activity recreation but not process death. `rememberSaveable` previously let restoring from Recents bypass the PIN after process death, as observed on an emulator. Synchronous background reset prevents a visible frame before the lock. A new PIN entered twice in Settings does not immediately lock the app.
+
+`VaultCore.exclusive` serializes key operations with a mutex and `@IoDispatcher`.
 
 ---
 
-## 6. Сценарии
+## 6. Scenarios
 
-### 6.1 Старт
+### 6.1 Startup
 
-`App.onCreate` запускает `InitializeLocalDataUseCase` до всего остального — и в процессе,
-поднятом ради WorkManager, тоже.
+`App.onCreate` starts `InitializeLocalDataUseCase` first, including processes launched for WorkManager.
 
-| Ситуация | Поведение |
+| Case | Behavior |
 |---|---|
-| Первый запуск | новый DEK, набор L1, затем база (набор пишется **до** файла: база без набора выглядела бы как потеря ключа); `onCreate` засевает 24 категории |
-| L0 / L1 | DEK разворачивается без пользователя, база открывается до показа UI |
-| L2 | база закрыта до PIN или биометрии |
-| Набора нет, а файл базы есть | `KeyLost` |
-| Набора нет, а файл базы — открытый SQLite (заголовок `SQLite format 3\0`) | файл сохраняется, приложение показывает экран восстановления (KeyLost) |
-| Ключ Keystore недоступен, набор испорчен или не читается с диска, SQLCipher отверг ключ | `KeyLost` |
+| First launch | Create DEK and L1 keyset before the database to avoid false key loss. `onCreate` seeds 24 categories. |
+| L0 / L1 | Open before UI without user action |
+| L2 | Keep closed until PIN or biometrics |
+| Existing file without keyset | `KeyLost` |
+| Unencrypted SQLite file (`SQLite format 3\0`) without keyset | Preserve the file and show `KeyLost` recovery |
+| Missing Keystore key, corrupt or unreadable keyset, rejected SQLCipher key | `KeyLost` |
 
-Перед открытием удаляются осиротевшие ключи Keystore.
+Remove orphaned Keystore keys before opening.
 
-### 6.2 Разблокировка по PIN (L2)
+### 6.2 PIN unlock (L2)
 
 ```mermaid
 sequenceDiagram
@@ -304,39 +217,32 @@ sequenceDiagram
 
     UI->>R: unlockWithPin(pin)
     R->>U: unlockWithPin
-    U->>P: пауза активна?
-    alt пауза не истекла
-        U-->>UI: LockedOut(до какого времени)
+    U->>P: lockout active?
+    alt lockout continues
+        U-->>UI: LockedOut(until deadline)
     else
-        U->>U: записать ошибку ДО проверки
-        U->>E: снять слой Keystore, затем слой PIN — тег GCM проверяет PIN
-        alt PIN верный
-            U->>H: open(DEK), учёт ошибок сброшен
+        U->>U: record failure before verification
+        U->>E: unwrap Keystore then PIN layer, verify via GCM tag
+        alt correct PIN
+            U->>H: open(DEK), reset failures
             U-->>UI: Success
-        else неверный, ошибок меньше 10
-            U-->>UI: WrongPin(осталось попыток, пауза)
-        else 10-я ошибка
+        else incorrect PIN, fewer than ten failures
+            U-->>UI: WrongPin(remaining attempts and delay)
+        else tenth failure
             U-->>R: Exhausted
-            R->>R: выход из аккаунта → крипто-стирание
+            R->>R: logout → crypto-erasure
             R-->>UI: Wiped
         end
     end
 ```
 
-Ошибка записывается **до** проверки: иначе процесс можно было бы убивать в момент проверки и
-перебирать PIN без штрафа. Если же не снялся слой Keystore, записанная ошибка отменяется: до PIN
-проверка не дошла, а временный сбой Keystore не должен через «Попробовать снова» вести к паузам и
-стиранию (подбору это не помогает — без внешнего слоя PIN не проверить). Если ключ развернулся, а
-база не открылась (испорченный файл, переполненный диск), это тоже `KeyLost`, а не падение
-приложения; ошибки PIN при этом сбрасываются — PIN был верный. Стирание после 10-й ошибки
-выполняется **вне** блокировки хранилища:
-выход из аккаунта сам вызывает стирание через `DatabaseCleanupManager`, и вызов изнутри
-блокировки ждал бы сам себя.
+Record failures before verification to prevent process termination from bypassing the counter. Undo that increment when the Keystore layer fails because PIN verification never ran. A temporary Keystore error should not cause delays or wipes on retry.
 
-### 6.3 Биометрия (L2)
+If key recovery succeeds but opening fails, e.g. damaged file or full disk, publish `KeyLost` and reset the PIN counter because the PIN was valid. After the tenth failure wipe outside the vault lock. Logout invokes `DatabaseCleanupManager` and would otherwise wait for itself.
 
-Биометрическая копия — отдельный завёрнутый экземпляр DEK под ключом `db_kek_bio_…`. Операция
-двухшаговая, потому что между шагами — системный `BiometricPrompt`:
+### 6.3 Biometric unlock (L2)
+
+The biometric copy is a separate DEK wrap with `db_kek_bio_…`. `BiometricPrompt` separates the two stages.
 
 ```mermaid
 sequenceDiagram
@@ -346,291 +252,224 @@ sequenceDiagram
     participant BP as BiometricPrompt
 
     UI->>B: startUnlock()
-    B->>KS: шифр на ключе db_kek_bio_…
-    alt ключ инвалидирован (новый отпечаток)
-        B->>B: удалить копию — остаётся PIN, данные не стираются
+    B->>KS: cipher with key db_kek_bio_…
+    alt key invalidated by new fingerprint
+        B->>B: remove copy, keep PIN and data
         B-->>UI: null
     else
-        B-->>UI: сессия с шифром
-        UI->>BP: authenticate(CryptoObject(шифр))
-        BP-->>UI: шифр разблокирован
-        UI->>B: finishUnlock(сессия)
-        B->>B: развернуть DEK, открыть базу
+        B-->>UI: session with cipher
+        UI->>BP: authenticate(CryptoObject(cipher))
+        BP-->>UI: cipher unlocked
+        UI->>B: finishUnlock(session)
+        B->>B: unwrap DEK and open database
     end
 ```
 
-- Только `BIOMETRIC_STRONG` — слабая биометрия `CryptoObject` не поддерживает.
-- Включение требует PIN: им подтверждается владелец и достаётся DEK для новой копии. Сразу после
-  перехода на L2 экран настроек предлагает включить биометрию.
-- DEK в слой представления не попадает: сессия непрозрачна, наружу виден только шифр.
-- Копия удаляется, только когда ключа нет или он инвалидирован. Если Keystore просто не
-  прочитался (`KeystoreUnreadableException`), копия остаётся: сбой бывает временным, а удалённую
-  копию не вернуть — вход идёт по PIN, биометрия заработает при следующей попытке.
-- Смена PIN копию не трогает — она от PIN не зависит; уход с L2 её удаляет.
-- Успешная биометрия, как и верный PIN, сбрасывает учёт ошибок.
+- Only `BIOMETRIC_STRONG` supports this `CryptoObject` flow.
+- Enrollment requires a PIN to confirm ownership and obtain the DEK. Settings offers biometrics immediately after switching to L2.
+- The presentation layer receives an opaque session exposing only the cipher.
+- Remove the copy only for a missing or invalidated key. Keep it on `KeystoreUnreadableException` because the failure may be temporary. Use PIN until the next attempt.
+- Changing PIN preserves the independent copy. Leaving L2 removes it.
+- Successful biometric unlock resets failed attempts like a valid PIN.
 
-### 6.4 Уход в фон (L2)
+### 6.4 Backgrounding (L2)
 
-UI-замок включается сразу, как и раньше. База закрывается через **5 минут** в фоне
-(`LocalDataAutoLock`, наблюдатель на `ProcessLifecycleOwner`): короткий выход в другое приложение
-не прерывает запись и отправку изменений. Закрытие ждёт окончания текущих операций, состояние
-`Locked` публикуется сразу.
+The UI locks immediately. `LocalDataAutoLock` observes `ProcessLifecycleOwner` and closes the database after five minutes in the background. Short app switches allow writes and sync to continue. Closing waits for active operations and publishes `Locked` immediately.
 
-Таймер в фоне может не дойти до срока: Android замораживает кешированные процессы. Поэтому при
-возвращении проверяется, сколько приложение провело в фоне, и просроченное закрытие выполняется
-**до** того, как пользователь увидит данные. На устройстве это видно так: процесс пролежал
-замороженным несколько часов, таймер не сработал, а при возвращении база закрылась
-(`DatabaseHolder: Database closed`) и открылся экран PIN.
+Android may freeze cached processes before the timer fires. On return, check elapsed time and close overdue databases before showing data. In device testing, a process frozen for hours closed the database on return (`DatabaseHolder: Database closed`) and displayed the PIN screen.
 
-### 6.5 Смена уровня
+### 6.5 Changing protection level
 
 ```mermaid
 flowchart TD
-    A[Выбран уровень] --> B{Какой?}
-    B -->|L0| C0["Диалог: ключ будет лежать рядом с данными"]
-    B -->|L1 с L2| C1["Диалог: данные без PIN, синк возобновится"]
-    B -->|L2| C2["Диалог: фонового синка не будет,<br/>забытый PIN = стирание и повторный вход.<br/>Гостю — потеря данных безвозвратна"]
-    C2 --> D{PIN задан?}
-    D -->|нет| E[Создать PIN]
-    D -->|да| F[Ввести текущий PIN]
-    E --> G{Залогинен?}
+    A[Level selected] --> B{Which level?}
+    B -->|L0| C0["Dialog: key stored alongside data"]
+    B -->|L1 from L2| C1["Dialog: no PIN required, sync resumes"]
+    B -->|L2| C2["Dialog: background sync unavailable,<br/>forgotten PIN means wipe and sign-in.<br/>Guests lose data permanently"]
+    C2 --> D{PIN configured?}
+    D -->|no| E[Create PIN]
+    D -->|yes| F[Enter current PIN]
+    E --> G{Signed in?}
     F --> G
-    G -->|да| H[Дослать outbox]
-    H -->|остались операции / нет сети| X["Отказ: изменения не отправлены"]
-    H -->|пусто| I[Перезавернуть DEK → проверить → записать]
-    G -->|гость| I
+    G -->|yes| H[Drain outbox]
+    H -->|unsent entries or offline| X["Rejected: unsent changes"]
+    H -->|empty| I[Rewrap DEK → verify → save]
+    G -->|guest| I
     C0 --> I
-    C1 --> P[Ввести PIN] --> I
-    I --> J[Предложить биометрию, если перешли на L2]
+    C1 --> P[Enter PIN] --> I
+    I --> J[Offer biometrics on switching to L2]
 ```
 
-- На L2 фонового синка нет, поэтому перед ним outbox досылается; всё, что не ушло (или сбой
-  досылки), — отказ `UnsentChanges`.
-- Ошибка PIN в настройках **не учитывается** политикой попыток: данные в этот момент и так
-  открыты, а стирать их из-за опечатки в настройках — наказание без пользы.
-- Новый уровень начинается с чистого учёта ошибок.
-- Удалить PIN на L2 нельзя: сначала понизить уровень — иначе потерялся бы ключ, которым завёрнут
-  DEK.
+- L2 disables background sync. Drain the outbox first. Remaining entries or delivery failure return `UnsentChanges`.
+- Settings PIN errors do not count against attempts because data is already open.
+- Reset the counter for the new level.
+- Downgrade before deleting the PIN to preserve access to the wrapped DEK.
 
-### 6.6 Восстановление и стирание
+### 6.6 Recovery and wiping
 
-| Сценарий | Что стирается | Выход из аккаунта | Почему |
+| Scenario | Removed | Logout | Reason |
 |---|---|---|---|
-| `KeyLost` на L0/L1 → «Удалить данные» | база и ключи | нет | данные вернутся с сервера по сохранённой сессии; гостю — предупреждение о потере |
-| `KeyLost`, уровень L2 или неизвестен | база и ключи | **да** | иначе потеря ключа стала бы обходом PIN |
-| «Забыли PIN?» на L2 | база и ключи | **да** | то же |
-| 10-я ошибка PIN | база и ключи | **да** | то же |
-| Выход из аккаунта | база и ключи | — | крипто-стирание вместо `DELETE` |
+| `KeyLost` on L0/L1 → delete data | Database and keys | No | Restore from the server with the session. Warn guests about data loss. |
+| `KeyLost` on L2 or unknown level | Database and keys | Yes | Prevent bypassing the PIN |
+| Forgotten PIN on L2 | Database and keys | Yes | Same reason |
+| Tenth failed PIN | Database and keys | Yes | Same reason |
+| Logout | Database and keys | — | Crypto-erasure instead of `DELETE` |
 
-Стирание — **крипто-стирание** (`LocalDataVault.wipe`): сначала уничтожаются набор и ключи
-Keystore — после этого файл нечитаем, даже если процесс умрёт до удаления файлов, — затем
-удаляются файлы и создаётся новая база на уровне L1. Раньше выход из аккаунта удалял строки
-`DELETE`-ом, но SQLite оставляет их в свободных страницах, и с тем же ключом они читаемы.
-Выход из аккаунта инициирует `core:auth` (`AuthStateHolder` → `DatabaseCleanupManager`), поэтому
-реализация очистки (`CryptoShredCleanupManager`) живёт в `core:data`, а не в фиче. Предупреждения
-для залогиненного пользователя и гостя разные; в обоих сказано, что неотправленные изменения
-пропадут.
+`LocalDataVault.wipe` destroys the keyset and Keystore keys before removing files and creating a fresh L1 database. The old file becomes unreadable even if the process dies before file deletion. Earlier row deletion left readable data in free SQLite pages with the same key.
 
-#### Выход посреди синка
+`core:auth` initiates logout via `AuthStateHolder` → `DatabaseCleanupManager`. `CryptoShredCleanupManager` therefore lives in `core:data`. Both authenticated and guest warnings mention loss of unsent changes.
 
-Синк ходит в сеть без аренды базы — иначе стирание ждало бы таймаута запроса, — а ответ пишет
-позже. Ответ, пришедший после стирания, попал бы в новую базу: счета и операции прошлого
-пользователя у гостя или у следующего пользователя. У очереди ещё хуже: `sequenceNo` —
-autoincrement, номера в новой базе начинаются заново, и доклад об отправке старой записи закрыл
-бы чужую запись с тем же номером — та пропала бы из очереди.
+#### Sign-out during synchronization
 
-Поэтому pull (`*SyncManagerImpl.pullServerData`, `pullFromRemoteForAccount`), фоновое обновление
-категорий (`CategoryRepositoryImpl.getByType`) и разбор очереди (`OutboxProcessor.process`) идут в
-`bindToCurrentData`: после стирания их разовые обращения к базе (`withDatabase`; `observe`
-поколение не проверяет и отдаёт уже новые данные) получают `StaleDataException`. Шаг pull
-завершается неуспехом — `false` от `safeDbCall` или исключение там, где обращение не обёрнуто, —
-разбор очереди прерывается исключением, как на закрытой базе (`OutboxEntryHandler` не считает его сбоем записи: без списания попытки и без
-ложного dead-letter); оба случая `SyncCoordinator` считает сбоем шага и просит повтор. Аренда,
-взятая до стирания, дорабатывает на старой базе — её файл и ключи уничтожаются. `refreshFromServer`
-в репозиториях привязки не требует: он пишет, только если строка в базе совпадает со снимком до
-запроса, а в новой базе строки нет.
+Sync releases database leases during network requests so wiping need not wait for timeouts. A late response could insert the previous user's data into the next database. Autoincrement `sequenceNo` also restarts, so acknowledging an old entry could close an unrelated new entry.
 
-Привязка защищает **локальную базу**, а не сам запрос: уже ушедший запрос прошлой сессии сервер
-выполнит. Задачи WorkManager при выходе не отменяются: отмена не останавливает pull из
-репозиториев и уже ушедший запрос, а периодическую задачу пересоздаёт только старт процесса. Новые
-запросы после выхода упираются в отсутствие сессии (`GuestModeBlocked`/`Unauthorized`) и
-пропускаются.
+Pulls (`*SyncManagerImpl.pullServerData` and `pullFromRemoteForAccount`), category refresh (`CategoryRepositoryImpl.getByType`) and `OutboxProcessor.process` run inside `bindToCurrentData`. After wiping, `withDatabase` raises `StaleDataException`. `observe` does not check generation and emits new data.
 
-### 6.7 Фоновая синхронизация
+Pull fails through `safeDbCall` returning `false` or an exception. Queue processing stops as on a locked database. `OutboxEntryHandler` does not consume an attempt or create a false dead letter. `SyncCoordinator` requests retry. Pre-existing leases finish on the old database before its files and keys are destroyed. `refreshFromServer` requires a matching row snapshot, so no additional binding is needed.
 
-- `SyncWorker` ждёт конца инициализации и, если данные не открыты (L2 заперт или ключ утерян),
-  завершается `Result.success()` без работы. `retry()` на закрытой базе дал бы шторм повторов.
-- `SyncInitializer` запускает разовый синк **при каждом** переходе данных в `Open`: на L0/L1 это
-  старт приложения, на L2 — каждая разблокировка, единственный синк, который реально что-то
-  отправит.
+The guard protects the local database. Requests already sent can still complete on the server. Logout leaves WorkManager jobs in place. Cancellation would not stop repository pulls or in-flight requests, and periodic work is recreated only at process startup. New requests without a session encounter `GuestModeBlocked` or `Unauthorized`.
+
+### 6.7 Background sync
+
+- `SyncWorker` waits for initialization. If locked or missing a key, return `Result.success()` without work to avoid repeated retries.
+- `SyncInitializer` starts one-time sync whenever data enters `Open`. This occurs at startup for L0/L1 and on each unlock for L2.
 
 ---
 
-## 7. PIN: попытки и хеш
+## 7. PIN attempts and hashing
 
-| Ошибка подряд | Последствие |
+| Consecutive failure | Result |
 |---|---|
-| 1–4 | без штрафа |
-| 5 / 6 / 7 / 8 / 9 | пауза 30 с / 1 мин / 5 мин / 15 мин / 1 ч |
-| перед 10-й | явное «осталась последняя попытка — после неё данные будут стёрты»: и после паузы 9-й ошибки, и при каждом показе замка (предупреждение строится по учёту попыток, а не по последней ошибке) |
-| 10 | стирание и выход из аккаунта |
+| 1–4 | No penalty |
+| 5 / 6 / 7 / 8 / 9 | 30 seconds / 1 minute / 5 minutes / 15 minutes / 1 hour |
+| Before the tenth | After the ninth delay and whenever the lock appears, warn that the next failure will wipe data. Use the counter. |
+| 10 | Wipe and logout |
 
-### Паузы и перевод часов
+### Delays and clock changes
 
-Пауза отсчитывается не по часам системы, а по монотонным (`SystemClock.elapsedRealtime`, время с
-загрузки устройства, вместе со сном). Хранятся её длительность и показание монотонных часов в
-момент ошибки (`PinAttempts.lockoutMillis`, `lockoutStartedAtElapsed`) — поэтому перевод часов
-системы в любую сторону паузу не сокращает и не продлевает.
+`SystemClock.elapsedRealtime` measures time since boot including sleep. `PinAttempts.lockoutMillis` and `lockoutStartedAtElapsed` store the duration and start. Wall-clock changes cannot alter the delay.
 
 ```
-отсидено = загрузка та же ? сейчас − точка отсчёта : сейчас      // сейчас — elapsedRealtime
-осталось = длительность − отсидено
+elapsed = sameBoot ? now − start : now      // now is elapsedRealtime
+remaining = duration − elapsed
 ```
 
-Перезагрузка сбрасывает монотонные часы в ноль; распознаётся она по тому, что «сейчас» меньше
-точки отсчёта. Ошибка тогда была до загрузки, и с неё прошло не меньше, чем с загрузки, —
-засчитывается только это время. Значит, перезагрузка паузу никогда не сокращает, а продлевает не
-больше чем на одну полную паузу (номер загрузки `BOOT_COUNT` для этого не нужен). Часы системы
-нужны лишь, чтобы сообщить экрану момент окончания паузы; если их переведут, пока замок на
-экране, отсчёт на экране собьётся, но попытка всё равно будет отклонена (`LockedOut`, без учёта)
-и вернёт верный момент.
+A reading below the start indicates a reboot. Only elapsed time since boot counts. Rebooting cannot shorten the delay and may extend it by at most one full delay. `BOOT_COUNT` is unnecessary. Wall time only supplies the UI deadline. Changing it can distort the display, but attempts still return `LockedOut` without counting and supply the correct deadline.
 
-Гарантию от подбора по-прежнему даёт не пауза, а счётчик: больше десяти попыток не будет. Учёт
-переживает перезапуск — он в наборе ключей. Монотонные часы обходятся только с root, а от root
-локальное шифрование не защищает (раздел 1).
+The persistent counter enforces the ten-attempt limit. The root limitation is described in section 1.
 
-**Хеш PIN (`PinHasher`, PBKDF2 + соль, зашифрован `CryptoManager`) хранится на всех уровнях.**
-Им проверяется UI-замок на L0/L1 и подтверждения в настройках на этих уровнях — без лимита
-попыток, как и до шифрования: данные там открываются без PIN, и PIN защищает только интерфейс. На
-L2 экран замка проверяет PIN **разворачиванием ключа** (с учётом попыток), подтверждения в
-настройках — тоже разворачиванием, но без учёта. Хеш не ослабляет L2: без Keystore его не
-расшифровать, а с доступом к Keystore (root) перебирается и внешний слой набора.
+`PinHasher` stores the salted PBKDF2 hash encrypted via `CryptoManager` at all levels. L0/L1 use it for the UI lock and settings confirmations without attempt limits. At L2 the lock unwraps the key with attempt counting. Settings also unwraps the key without counting. The hash requires Keystore access to decrypt.
 
 ---
 
-## 8. Экран, бэкапы и сетевой кеш
+## 8. Screen, backups and network cache
 
-- **`FLAG_SECURE`** — отдельный тумблер «Скрывать содержимое», **включён по умолчанию**. Флаг
-  ставится до первого кадра (иначе превью в списке недавних успело бы сняться, пока настройка
-  читается с диска) и снимается, если пользователь его выключил. Диалоги Compose — отдельные окна
-  и наследуют флаг (`SecureFlagPolicy.Inherit`).
-- **Бэкапы.** `data_extraction_rules.xml` (API 31+) и `backup_rules.xml` исключают все домены
-  (`root`, `file`, `database`, `sharedpref`, `external`) и из облачного бэкапа, и из переноса
-  между устройствами: на Android 12+ `allowBackup="false"` перенос между устройствами **не**
-  отключает. Набор ключей вдобавок лежит в `noBackupFilesDir`.
-- **OkHttp-кеш выключен.** Ответы API с суммами лежали в `cacheDir` открытым текстом, а данные и
-  так живут в Room. Каталог старого кеша (`cacheDir/http_cache`) удаляется при старте
-  (`LegacyHttpCache`).
+- `FLAG_SECURE` is enabled by default through the hide-content toggle. Set it before the first frame to prevent a Recents preview before settings load. Compose dialogs inherit it through `SecureFlagPolicy.Inherit`.
+- `data_extraction_rules.xml` (API 31+) and `backup_rules.xml` exclude `root`, `file`, `database`, `sharedpref` and `external` from backup and transfer. On Android 12+ `allowBackup="false"` alone does not disable transfer. Keys are also in `noBackupFilesDir`.
+- OkHttp caching is disabled. API responses contained plaintext amounts in `cacheDir`. `LegacyHttpCache` removes `cacheDir/http_cache` at startup.
 
 ---
 
-## 9. Схема базы, засев и миграции
+## 9. Database structure, seeding and migration
 
-- **Засев кодом.** `createFromAsset` несовместим с шифрованием (ассет — открытый SQLite);
-  24 категории засеваются кодом (`DefaultCategories`, `SeedDatabaseCallback`) — при создании
-  файла, в том числе после явного сброса.
-- **Room 9 → 10.** Автомиграция переносит операции без копии серверного id счёта.
-  Файл остаётся зашифрован тем же ключом. При отсутствии пути миграции Room отказывает
-  в открытии базы. Границы поддержки и старый preview описаны в [схеме БД](bd.md).
+- `createFromAsset` uses plaintext SQLite and is incompatible with encryption. `DefaultCategories` and `SeedDatabaseCallback` seed 24 categories on creation, including after reset.
+- Room 9 → 10 automatically migrates transactions without the account server ID copy. The same key encrypts the file. Room refuses to open without a migration path. See [schema support](bd.md).
 
 ---
 
-## 10. Замеры
+## 10. Measurements
 
-| Что | Результат | Где |
+| Measurement | Result | Environment |
 |---|---|---|
-| Открытие базы с готовым ключом `x'…'` | 18–20 мс | эмулятор Pixel 7, API 36 (`SqlCipherDatabaseFactoryTest`) |
-| Открытие с парольной фразой (встроенный KDF SQLCipher) | 482 мс против 40 мс с готовым ключом | Pixel 7, API 36 |
-| PBKDF2, 310 000 / 100 000 / 50 000 итераций | 3,7 с / 1,1 с / 0,58 с | эмулятор API 36, arm64 (BouncyCastle) |
-| Итерации для новых наборов | **50 000** (`PinKeyDerivation.DEFAULT_ITERATIONS`) | цель — около 0,5 с на разблокировку |
+| Raw key `x'…'` | 18–20 ms | Pixel 7 emulator API 36 (`SqlCipherDatabaseFactoryTest`) |
+| Passphrase with SQLCipher KDF | 482 ms vs 40 ms with raw key | Pixel 7 API 36 |
+| PBKDF2 at 310,000 / 100,000 / 50,000 iterations | 3.7 s / 1.1 s / 0.58 s | API 36 arm64 emulator, BouncyCastle |
+| New keysets | 50,000 (`PinKeyDerivation.DEFAULT_ITERATIONS`) | Target around 0.5 s |
 
-SQLCipher — `net.zetetic:sqlcipher-android` **4.17.0**: 4.18+ требует `compileSdk 37`, проект на
-36. Выравнивание нативных библиотек под страницы 16 КБ (требование Google Play) проверено для
-всех четырёх ABI.
+`net.zetetic:sqlcipher-android` 4.17.0 supports the project's SDK 36. Version 4.18+ requires `compileSdk 37`. Native library alignment for 16 KB pages was checked on all four ABIs.
 
 ---
 
-## 11. Отклонения от исходного плана
+## 11. Differences from the baseline
 
-| План | Реализация | Почему |
+| Plan | Implementation | Reason |
 |---|---|---|
-| Набор ключей — JSON + `AtomicFile` | Preferences DataStore | атомарная запись целиком из коробки, `Flow` уровня для UI, обработчик порчи |
-| Фиксированные алиасы `db_kek_l1` / `l2` / `bio` | новый алиас на каждое заворачивание | ключ нового набора не перезаписывает ключ действующего — смена crash-safe, в том числе смена PIN |
-| Последняя стабильная SQLCipher | 4.17.0 | 4.18+ требует `compileSdk 37` |
-| На L2 хеш PIN удаляется | хеш хранится на всех уровнях | UI-замок и подтверждения L0/L1 работают как раньше; на L2 PIN проверяется разворачиванием (раздел 7) |
-| Один `LocalDataProtectionRepository` | `LocalDataAccessRepository` (состояние, разблокировка, стирание) и `DataProtectionRepository` (уровень, PIN) | разные потребители и ответственность |
-| `closeWhenIdle` | `close()` с состоянием `CLOSING` | новые аренды отклоняются сразу, текущие дорабатывают |
-| Разовый синк при старте | при каждом переходе в `Open` | на L2 синк возможен только после разблокировки |
-| Незашифрованный файл удаляется всегда | только при явном сбросе | отсутствие набора ключей не разрешает терять локальные данные |
+| JSON and `AtomicFile` | Preferences DataStore | Atomic writes, level Flow and corruption handling |
+| Fixed `db_kek_l1` / `l2` / `bio` aliases | New alias per wrap | Safe replacement including PIN changes |
+| Latest stable SQLCipher | 4.17.0 | SDK requirement |
+| Remove PIN hash at L2 | Retain at all levels | L0/L1 confirmations and UI lock, L2 unwraps the key |
+| One `LocalDataProtectionRepository` | `LocalDataAccessRepository` and `DataProtectionRepository` | Separate access and configuration responsibilities |
+| `closeWhenIdle` | `close()` with `CLOSING` | Refuse new leases and finish old ones |
+| One-time sync at startup | Each `Open` | L2 requires unlock |
+| Always remove unencrypted files | Only on explicit reset | Preserve existing data without a keyset |
 
 ---
 
-## 12. Что не входит
+## 12. Exclusions
 
-- Защита от root — принципиально недостижима локальным шифрованием (раздел 1).
-- Шифрование DataStore и SharedPreferences целиком: токены и PIN уже зашифрованы
-  `CryptoManager`, остальное — не чувствительные настройки.
-- Данные на сервере и их защита, изменения на сервере.
-- Перенос данных между устройствами — исключается сознательно (раздел 8).
+- Root protection, as discussed in section 1.
+- Whole-file encryption of DataStore and SharedPreferences. `CryptoManager` protects tokens and PINs. Other settings are nonsensitive.
+- Server data, protection and changes.
+- Device transfer, intentionally excluded in section 8.
 
 ---
 
-## 13. Тесты
+## 13. Tests
 
-| Уровень | Что проверяется | Где |
+| Level | Scope | Location |
 |---|---|---|
-| JVM | AES-GCM, PBKDF2, заворачивание на всех уровнях с фейковым Keystore, порядок слоёв (без Keystore PIN не проверить), биометрическая копия | `core/security/src/test/.../crypto`, `.../keyset` |
-| JVM | каждая ступень `PinAttemptPolicy`, перевод часов назад и вперёд, перезагрузка | `PinAttemptPolicyTest` |
-| JVM | набор ключей в DataStore: запись целиком, порча, учёт попыток | `DataStoreKeysetStoreTest` |
-| JVM | создание ключей Keystore, откат без `setUnlockedDeviceRequired` | `AndroidKeystoreKeysTest` |
-| JVM (Robolectric) | холдер: аренды, закрытие под нагрузкой, `observe`, закрытая база; засев, отказ при неизвестной версии; распознавание файла | `core/database/src/test/.../holder`, `seed` |
-| JVM (Robolectric) | хранилище: все переходы состояний, смена уровня и её сбои на каждом шаге, биометрия, осиротевшие ключи, стирание, репозитории | `core/data/src/test/.../vault`, `.../repository` |
-| JVM | `SyncWorker` пропускает закрытую базу, `SyncInitializer` синкает на каждом `Open`; автозакрытие | `sync/src/test`, `LocalDataAutoLockTest` |
-| JVM | ViewModel замка, настроек и восстановления | `feature/security/impl/src/test` |
-| Эмулятор | SQLCipher: шифрование файла, неверный ключ, затирание ключа, скорость, `date(…, 'localtime')` и выборка за период | `SqlCipherDatabaseFactoryTest` |
-| Эмулятор | настоящий Keystore на всех уровнях, время PBKDF2 | `KeystoreEnvelopeTest` |
-| Эмулятор | хранилище целиком: первый запуск, смена уровней, PIN, стирание | `EncryptedVaultEndToEndTest` |
+| JVM | AES-GCM, PBKDF2, wrapping, layer order and biometric copy with fake Keystore | `core/security/src/test/.../crypto`, `.../keyset` |
+| JVM | Attempt policy, clock changes and reboot | `PinAttemptPolicyTest` |
+| JVM | Atomic keyset storage, corruption and attempts | `DataStoreKeysetStoreTest` |
+| JVM | Key creation and fallback without `setUnlockedDeviceRequired` | `AndroidKeystoreKeysTest` |
+| Robolectric | Leases, closing, `observe`, seeding, unknown versions and file detection | `core/database/src/test/.../holder`, `seed` |
+| Robolectric | State transitions, changes, failures, biometrics, orphans and wiping | `core/data/src/test/.../vault`, `.../repository` |
+| JVM | Closed database, sync on `Open` and auto-lock | `sync/src/test`, `LocalDataAutoLockTest` |
+| JVM | Lock, settings and recovery ViewModels | `feature/security/impl/src/test` |
+| Emulator | SQLCipher encryption, incorrect keys, clearing, speed and local date ranges | `SqlCipherDatabaseFactoryTest` |
+| Emulator | Real Keystore and PBKDF2 timing | `KeystoreEnvelopeTest` |
+| Emulator | First launch, protection changes, PIN and erasure | `EncryptedVaultEndToEndTest` |
 
-Инструментальные тесты в CI не входят: `./gradlew connectedDebugAndroidTest` на эмуляторе.
+Run `./gradlew connectedDebugAndroidTest` on an emulator. See [device tests](../.github/workflows/device-tests.yml).
 
 ---
 
-## Ключевые файлы
+## Key files
 
-| Файл | Роль |
+| File | Role |
 |---|---|
-| `core/security/.../keyset/DekEnvelope.kt` | заворачивание DEK на каждом уровне, порядок слоёв |
-| `core/security/.../keyset/BiometricEnvelope.kt` | шифры для `CryptoObject`: включение и разблокировка биометрией |
-| `core/security/.../keyset/Keyset.kt` | набор ключей и учёт попыток |
-| `core/security/.../keyset/impl/DataStoreKeysetStore.kt` | атомарное хранение набора в DataStore |
-| `core/security/.../keyset/PinAttemptPolicy.kt` | паузы и стирание за неверный PIN |
-| `core/security/.../crypto/PinKeyDerivation.kt` | PBKDF2 и калибровка итераций |
-| `core/security/.../keystore/impl/AndroidKeystoreKeys.kt` | ключи Keystore с уникальными алиасами, без автопересоздания |
-| `core/database/.../holder/RoomDatabaseHolder.kt` | аренды, закрытие, `observe` |
-| `core/database/.../holder/SqlCipherDatabaseFactory.kt` | открытие через SQLCipher |
-| `core/database/.../holder/RawKey.kt` | готовый ключ `x'…'` без `String` |
-| `core/database/.../holder/DatabaseFiles.kt` | файлы базы, распознавание незашифрованного файла |
-| `core/database/.../seed/SeedDatabaseCallback.kt` | засев 24 категорий |
-| `core/database/.../db/DatabaseDefaults.kt` | общая настройка сборщиков базы: засев при создании базы |
-| `core/data/.../vault/VaultCore.kt` | очередь операций с ключами, состояние, протокол смены набора |
-| `core/data/.../vault/LocalDataVault.kt` | инициализация, запирание, крипто-стирание |
-| `core/data/.../vault/PinUnlocker.kt` | разблокировка по PIN с учётом попыток |
-| `core/data/.../vault/ProtectionLevelSwitcher.kt` | смена уровня и PIN |
-| `core/data/.../vault/BiometricVault.kt` | биометрическая копия DEK |
-| `core/data/.../vault/CryptoShredCleanupManager.kt` | выход из аккаунта — крипто-стирание |
-| `core/data/.../repository/LocalDataAccessRepositoryImpl.kt` | стирание с выходом из аккаунта, восстановление |
-| `core/data/.../repository/DataProtectionRepositoryImpl.kt` | досылка outbox перед L2 |
-| `core/data/.../di/LocalDataModule.kt` | провайдер холдера и привязки |
-| `core/domain/.../model/LocalDataState.kt` | состояния данных |
-| `app/.../presenter/MainActivity.kt` | гейт по состоянию данных, `FLAG_SECURE` |
-| `app/.../presenter/AppLockViewModel.kt` | «замок пройден» — до ухода в фон, не дольше процесса |
-| `app/.../lifecycle/LocalDataAutoLock.kt` | закрытие базы L2 в фоне |
-| `app/.../App.kt` | инициализация ключей до UI |
-| `feature/security/impl/.../presenter/screen/SecurityScreen.kt` | выбор уровня, PIN, биометрия, тумблер экрана |
-| `feature/security/impl/.../presenter/screen/PinLockScreen.kt` | замок: PIN, паузы, биометрия, «Забыли PIN?» |
-| `feature/security/impl/.../presenter/screen/KeyLostScreen.kt` | восстановление при потере ключа |
-| `feature/security/impl/.../presenter/util/BiometricAuthenticator.kt` | `androidx.biometric` + `CryptoObject` |
-| `sync/.../worker/SyncWorker.kt` | пропуск синка на закрытой базе |
-| `sync/.../initializers/SyncInitializer.kt` | синк при каждом открытии данных |
-| `core/network/.../util/LegacyHttpCache.kt` | удаление старого HTTP-кеша |
-| `app/src/main/res/xml/data_extraction_rules.xml` | исключения из бэкапа и переноса |
+| `core/security/.../keyset/DekEnvelope.kt` | DEK wrapping and layer order |
+| `core/security/.../keyset/BiometricEnvelope.kt` | Ciphers for `CryptoObject` enrollment and unlock |
+| `core/security/.../keyset/Keyset.kt` | Keyset and attempt counter |
+| `core/security/.../keyset/impl/DataStoreKeysetStore.kt` | Atomic DataStore storage |
+| `core/security/.../keyset/PinAttemptPolicy.kt` | PIN delays and wipe |
+| `core/security/.../crypto/PinKeyDerivation.kt` | PBKDF2 and iteration calibration |
+| `core/security/.../keystore/impl/AndroidKeystoreKeys.kt` | Keystore aliases without silent regeneration |
+| `core/database/.../holder/RoomDatabaseHolder.kt` | Leases, close and `observe` |
+| `core/database/.../holder/SqlCipherDatabaseFactory.kt` | Open with SQLCipher |
+| `core/database/.../holder/RawKey.kt` | Raw key `x’…’` without `String` |
+| `core/database/.../holder/DatabaseFiles.kt` | Detect unencrypted database files |
+| `core/database/.../seed/SeedDatabaseCallback.kt` | Seed 24 categories |
+| `core/database/.../db/DatabaseDefaults.kt` | Shared seeding configuration |
+| `core/data/.../vault/VaultCore.kt` | Key operations, state and replacement protocol |
+| `core/data/.../vault/LocalDataVault.kt` | Initialization, locking and crypto-erasure |
+| `core/data/.../vault/PinUnlocker.kt` | PIN unlock and attempts |
+| `core/data/.../vault/ProtectionLevelSwitcher.kt` | Protection level and PIN changes |
+| `core/data/.../vault/BiometricVault.kt` | Biometric key copy |
+| `core/data/.../vault/CryptoShredCleanupManager.kt` | Wipe on logout |
+| `core/data/.../repository/LocalDataAccessRepositoryImpl.kt` | Access, unlock and recovery |
+| `core/data/.../repository/DataProtectionRepositoryImpl.kt` | Drain outbox before L2 |
+| `core/data/.../di/LocalDataModule.kt` | Holder and generation guard providers |
+| `core/domain/.../model/LocalDataState.kt` | Data states |
+| `app/.../presenter/MainActivity.kt` | Data gate and `FLAG_SECURE` |
+| `app/.../presenter/AppLockViewModel.kt` | Unlock state until backgrounding or process death |
+| `app/.../lifecycle/LocalDataAutoLock.kt` | Background closure for L2 |
+| `app/.../App.kt` | Initialize keys before UI |
+| `feature/security/impl/.../presenter/screen/SecurityScreen.kt` | Level, PIN, biometrics and display settings |
+| `feature/security/impl/.../presenter/screen/PinLockScreen.kt` | PIN lock, delays, biometrics and recovery |
+| `feature/security/impl/.../presenter/screen/KeyLostScreen.kt` | Lost key recovery |
+| `feature/security/impl/.../presenter/util/BiometricAuthenticator.kt` | `androidx.biometric` and `CryptoObject` |
+| `sync/.../worker/SyncWorker.kt` | Skip sync when closed |
+| `sync/.../initializers/SyncInitializer.kt` | Sync on every open |
+| `core/network/.../util/LegacyHttpCache.kt` | Remove legacy HTTP cache |
+| `app/src/main/res/xml/data_extraction_rules.xml` | Backup and transfer exclusions |

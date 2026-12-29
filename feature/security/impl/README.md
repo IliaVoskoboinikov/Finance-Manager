@@ -1,26 +1,19 @@
 # `:feature:security:impl`
 
-Экран недоступных данных предупреждает о несовместимом preview и необратимом сбросе. [Обновление базы](../../../docs/bd.md).
+**English** · [Русский](README.ru.md)
+
+The unavailable-data screen warns about an incompatible preview and an irreversible reset. See [database upgrades](../../../docs/bd.md).
 
 ## Responsibility
 
-Обеспечение безопасности приложения и пользовательских данных:
+Protects app and user data.
 
-- **PIN-код** — хэш (PBKDF2 + salt, `PinHasher`) зашифрован `CryptoManager`; им проверяется
-  UI-замок и подтверждения на уровнях защиты без PIN. Хеширование и шифрование занимают сотни
-  миллисекунд, поэтому use case'ы вызывают `savePin` / `verifyPin` только внутри
-  `withContext(ioDispatcher)`;
-- **экран замка** (`PinLockScreen`) — UI-замок и разблокировка базы уровня PIN: учёт попыток и
-  паузы, «Забыли PIN?» (стирание с выходом из аккаунта), вход по биометрии через
-  `androidx.biometric` + `CryptoObject` (`BiometricAuthenticator`);
-- **восстановление** (`KeyLostScreen`) — ключ базы утерян: повторить или стереть данные;
-- **настройки** (`SecurityScreen`) — выбор уровня защиты данных (без защиты ключа / ключ
-  устройства / PIN) с предупреждениями, смена и удаление PIN, вход по отпечатку, тумблер
-  «Скрывать содержимое» (`FLAG_SECURE`, включён по умолчанию).
+- **PIN** — `CryptoManager` encrypts the hash (PBKDF2 with salt, `PinHasher`). It verifies the UI lock and confirmations at protection levels without a database PIN. Hashing and encryption take hundreds of milliseconds. Use cases call `savePin` and `verifyPin` inside `withContext(ioDispatcher)`.
+- **Lock screen** (`PinLockScreen`) — UI lock and PIN-level database unlock, attempt counting, delays, **Forgot PIN?** (wipe and sign out) and biometric login via `androidx.biometric` and `CryptoObject` (`BiometricAuthenticator`).
+- **Recovery** (`KeyLostScreen`) — retry or wipe data when the database key is missing.
+- **Settings** (`SecurityScreen`) — protection levels (unprotected key, device key or PIN) with warnings, PIN change and removal, fingerprint login and the hide-content toggle (`FLAG_SECURE`, enabled by default).
 
-Ключи и сама база — в `:core:data` / `:core:security`; фича работает через доменные
-репозитории и биометрический шлюз `LocalDataBiometrics`, ключ базы до неё не доходит. Дизайн —
-[docs/encryption.md](../../../docs/encryption.md).
+`:core:data` and `:core:security` own the database and keys. This feature uses domain repositories and `LocalDataBiometrics` without receiving the database key. See [encryption](../../../docs/encryption.md).
 
 ## Module dependency graph
 

@@ -1,29 +1,21 @@
 # `:core:security`
 
+**English** · [Русский](README.ru.md)
+
 ## Responsibility
 
-Криптографические примитивы приложения.
+Cryptographic primitives.
 
-- **`CryptoManager`** (`AndroidCryptoManager`, AES/GCM, ключ в Android KeyStore) — вместо
-  устаревшего `androidx.security.crypto`:
-  - `:core:auth` шифрует JWT-токены перед сохранением в DataStore;
-  - `:feature:security` шифрует хэш PIN-кода (PBKDF2 + salt) перед сохранением в SharedPreferences.
-- **Ключ базы (DEK) и его заворачивание** — для шифрования локальной базы SQLCipher:
-  - `DekEnvelope` — заворачивание DEK на уровнях `OPEN` / `DEVICE` / `PIN` (на уровне PIN
-    Keystore снаружи, ключ из PIN внутри); `BiometricEnvelope` — шифры для
-    `BiometricPrompt.CryptoObject`;
-  - `KeystoreKeys` (`AndroidKeystoreKeys`) — ключи Keystore с уникальным алиасом на каждое
-    заворачивание; потерянный ключ **не пересоздаётся** — это `KeyUnavailableException`;
-  - `KeysetStore` (`DataStoreKeysetStore`) — атомарное хранение набора ключей и учёта неверных PIN
-    в `noBackupFilesDir/security/keyset.preferences_pb`;
-  - `PinKeyDerivation` (PBKDF2-HMAC-SHA256), `PinAttemptPolicy` (паузы и стирание за неверный
-    PIN; паузы — по `MonotonicClock`, перевод часов их не снимает), `AesGcm`.
+- `CryptoManager` (`AndroidCryptoManager`, AES/GCM, Android KeyStore) replaces deprecated `androidx.security.crypto`. `:core:auth` encrypts JWTs before writing to DataStore. `:feature:security` encrypts the PIN hash (PBKDF2 with salt) before writing to SharedPreferences.
+- SQLCipher database key (DEK) and wrapping:
+  - `DekEnvelope` wraps the DEK at `OPEN`, `DEVICE` and `PIN` levels. PIN uses Keystore outside and a PIN-derived key inside. `BiometricEnvelope` supplies ciphers for `BiometricPrompt.CryptoObject`.
+  - `KeystoreKeys` (`AndroidKeystoreKeys`) uses a unique alias per wrap. A missing key raises `KeyUnavailableException` without recreation.
+  - `KeysetStore` (`DataStoreKeysetStore`) stores the keyset and failed PIN counts atomically in `noBackupFilesDir/security/keyset.preferences_pb`.
+  - `PinKeyDerivation` uses PBKDF2-HMAC-SHA256. `PinAttemptPolicy` enforces delays and wiping for incorrect PINs. `MonotonicClock` prevents bypass by changing the clock. `AesGcm` provides encryption.
 
-Модуль знает о ключах, но не о базе: открывает базу `:core:database`, связывает одно с другим
-`:core:data`. Дизайн — [docs/encryption.md](../../docs/encryption.md).
+This module handles keys. `:core:database` opens the database and `:core:data` connects them. See [encryption](../../docs/encryption.md).
 
-Инструментальные тесты (`src/androidTest`) проверяют заворачивание на настоящем Android Keystore и
-время PBKDF2: `./gradlew :core:security:connectedDebugAndroidTest`.
+Instrumentation tests (`src/androidTest`) check wrapping with Android Keystore and PBKDF2 timing. Run `./gradlew :core:security:connectedDebugAndroidTest`.
 
 ## Module dependency graph
 

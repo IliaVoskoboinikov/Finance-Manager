@@ -1,84 +1,60 @@
 # CI/CD
 
-В `ci.yml` задача `agent-checks` запускает тесты доски и хуков Codex даже для документации. Команды приведены в [порядке проверок](agents/release-process.md).
+**English** · [Русский](ci-cd.ru.md)
 
-Документ описывает, как в **Finance Manager** устроены непрерывная интеграция и доставка:
-какие workflow есть, чем они триггерятся, что именно проверяют, какие артефакты и отчёты
-производят и какие секреты для этого нужны. Что ещё не сделано — в «Связанных задачах» в конце.
+The `agent-checks` job in `ci.yml` tests the board and Codex hooks even for documentation changes. See [verification](agents/release-process.md).
 
-Всё построено на **GitHub Actions**. Логика намеренно тонкая: workflow лишь дёргают Gradle,
-а вся «умная» часть (пороги покрытия, правила статического анализа, проверка архитектуры,
-подпись, версии) живёт в сборке — в корневом `build.gradle.kts` и конвеншен-плагинах
-`build-logic`. Повторяющиеся шаги вынесены в **composite actions** (`.github/actions/*`).
+This guide covers GitHub Actions triggers, checks, artifacts, reports and secrets. Workflows invoke Gradle. Coverage thresholds, static analysis, architecture checks, signing and versioning live in `build.gradle.kts` and `build-logic`. Shared steps use composite actions in `.github/actions/*`.
 
-## Общая картина
+## Overview
 
 ```mermaid
 flowchart TD
-    pr["pull_request<br/>(любая ветка)"] --> ci["ci.yml — CI<br/>проверки проекта"]
-    pushM["push в master"] --> ci
+    pr["pull_request<br/>(any branch)"] --> ci["ci.yml — CI<br/>project checks"]
+    pushM["push to master"] --> ci
     pr --> sec["security.yml<br/>gitleaks + dependency-review"]
     pushM --> sec
-    pushM --> dep["dependency-submission.yml<br/>граф зависимостей → GitHub"]
-    pushT["push в tests/**"] --> cdt["cd_tests.yml — App test"]
-    pushR["push в releases/**"] --> cdr["cd_release.yml — App release"]
+    pushM --> dep["dependency-submission.yml<br/>dependency graph → GitHub"]
+    pushT["push to tests/**"] --> cdt["cd_tests.yml — App test"]
+    pushR["push to releases/**"] --> cdr["cd_release.yml — App release"]
     cdr --> sec
-    cdr -->|"гейт качества<br/>(workflow_call)"| ci
-    ci -->|"workflow_run<br/>(зелёный push в master)"| pages["pages.yml — Pages"]
-    pages --> art6["Сайт: карта навигации,<br/>галерея превью, отчёт Aalekh"]
+    cdr -->|"quality gate<br/>(workflow_call)"| ci
+    ci -->|"workflow_run<br/>(successful push to master)"| pages["pages.yml — Pages"]
+    pages --> art6["Site: navigation map,<br/>preview gallery and Aalekh"]
     wd["workflow_dispatch"] -.-> cdt
     wd -.-> cdr
 
-    ci --> art1["APK debug, отчёты:<br/>Kover, Lint, Detekt, KtLint,<br/>Ruler, граф модулей, build time,<br/>dependency analysis, карта навигации"]
-    sec --> art4["Алерты о секретах и<br/>уязвимых зависимостях"]
-    dep --> art5["Dependabot alerts,<br/>основа для dependency-review"]
+    ci --> art1["Debug APK and reports:<br/>Kover, Lint, Detekt, KtLint,<br/>Ruler, module graph, build time,<br/>dependency analysis, navigation map"]
+    sec --> art4["Secret and vulnerable<br/>dependency alerts"]
+    dep --> art5["Dependabot alerts,<br/>input for dependency-review"]
     cdt --> art2["APK debug →<br/>Telegram + Firebase App Distribution"]
-    cdr --> art3["APK + AAB (signed) →<br/>Telegram + Google Play (internal, draft)<br/>+ черновик GitHub Release"]
+    cdr --> art3["APK + AAB (signed) →<br/>Telegram + Google Play (internal, draft)<br/>+ GitHub release draft"]
 ```
 
-Workflow разделены по назначению:
-
-| Workflow | Файл | Назначение |
+| Workflow | File | Purpose |
 |---|---|---|
-| **CI** | [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) | Гейт качества: сборка, тесты, покрытие, статический анализ, размер приложения, граф модулей, бейзлайн графа навигации, здоровье зависимостей. |
-| **Security** | [`.github/workflows/security.yml`](../.github/workflows/security.yml) | Поиск утёкших секретов (gitleaks) и уязвимых зависимостей в PR (dependency-review). |
-| **Dependency submission** | [`.github/workflows/dependency-submission.yml`](../.github/workflows/dependency-submission.yml) | Отдаёт GitHub граф зависимостей — без него не работают Dependabot alerts. APK-classpath помечен scope `runtime`, build-tooling — `development` (см. [Dependency vulnerabilities](./dependency-vulnerabilities.md)). |
-| **Board** | [`.github/workflows/board.yml`](../.github/workflows/board.yml) | Доска задач: ветка `feature/FM-N-…` → In Progress, PR → In Review, недельная сводка в Telegram. См. [Доска задач](./task-tracking.md). |
-| **CI failure** | [`.github/workflows/ci-failure.yml`](../.github/workflows/ci-failure.yml) | Красный `master` → issue с лейблом `ci-failure`; зелёный прогон закрывает его. |
-| **App test** | [`.github/workflows/cd_tests.yml`](../.github/workflows/cd_tests.yml) | Доставка тестовой (debug) сборки тестировщикам. |
-| **App release** | [`.github/workflows/cd_release.yml`](../.github/workflows/cd_release.yml) | Подписанный релиз: APK + AAB, публикация в Google Play, черновик GitHub Release. |
-| **Pages** | [`.github/workflows/pages.yml`](../.github/workflows/pages.yml) | Публикует отчёты зелёного CI на master (карта навигации, галерея превью, Aalekh) на GitHub Pages. |
+|  **CI** | [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) | Build, tests, coverage, analysis, size, module and navigation graphs, dependency health. |
+|  **Security** | [`.github/workflows/security.yml`](../.github/workflows/security.yml) | Gitleaks and dependency review on PRs. |
+|  **Dependency submission** | [`.github/workflows/dependency-submission.yml`](../.github/workflows/dependency-submission.yml) | Submit the graph for Dependabot. APK dependencies use `runtime` and tooling uses `development`. See [vulnerabilities](./dependency-vulnerabilities.md). |
+|  **Board** | [`.github/workflows/board.yml`](../.github/workflows/board.yml) | `feature/FM-N-…` → In Progress, PR → In Review, weekly Telegram digest. See [task board](./task-tracking.md). |
+|  **CI failure** | [`.github/workflows/ci-failure.yml`](../.github/workflows/ci-failure.yml) | Open `ci-failure` issues on failing `master` and close them on recovery. |
+|  **App test** | [`.github/workflows/cd_tests.yml`](../.github/workflows/cd_tests.yml) | Distribute debug builds. |
+|  **App release** | [`.github/workflows/cd_release.yml`](../.github/workflows/cd_release.yml) | Signed APK and AAB, Google Play and GitHub drafts. |
+|  **Pages** | [`.github/workflows/pages.yml`](../.github/workflows/pages.yml) | Publish navigation, previews and Aalekh after successful master CI. |
 
-Обновление зависимостей автоматизировано **Renovate** ([`.github/renovate.json5`](../.github/renovate.json5)):
-он читает `gradle/libs.versions.toml`, `gradle-wrapper.properties` и версии actions,
-группирует связанные обновления (Kotlin + KSP + Hilt, AndroidX Compose, Firebase) и
-раз в неделю открывает PR. Патчи инструментов статического анализа и минорные обновления
-actions мержатся автоматически, major — только через Dependency Dashboard.
-Требует установки GitHub App **Mend Renovate** на репозиторий.
+[Renovate](../.github/renovate.json5) reads `gradle/libs.versions.toml`, `gradle-wrapper.properties` and action versions. It groups related updates (Kotlin, KSP and Hilt, AndroidX Compose, Firebase) and opens weekly PRs. Static analysis patches and minor action updates merge automatically. Major upgrades require the Dependency Dashboard. Install the Mend Renovate GitHub App.
 
-AI-ревью PR — **CodeRabbit** (бесплатен для публичных репозиториев). Это GitHub App, а не
-workflow: после установки приложения он ревьюит каждый PR, кроме черновиков, и дообновляет
-ревью на каждый push. PR Renovate тоже ревьюятся — по отдельному правилу для обновлений версий
-(breaking changes, связанные версии, известные ограничения проекта); для этого в панели
-CodeRabbit пользователю `renovate[bot]` выдан seat. Ревью рекомендательное — мерж не
-блокирует, гейт качества остаётся за CI. Автомерж Renovate дожидается окончания ревью
-(статус CodeRabbit), но замечания бота его не останавливают.
-Правила разложены по трём уровням:
+CodeRabbit reviews all ready PRs and updates reviews after pushes. Its GitHub App is free for public repositories. Renovate PRs have dedicated rules for breaking changes, compatibility and known constraints. `renovate[bot]` has a seat. CI remains the gate. Renovate waits for CodeRabbit status but comments do not block automerge.
 
-| Где | Что |
+| Source | Purpose |
 |---|---|
-| [`.coderabbit.yaml`](../.coderabbit.yaml) | Настройки бота, формат сводки в описании PR (что сделано, зачем, затронутые модули, тесты, риски), правила по областям кода (`path_instructions`) и pre-merge проверки: версия БД при изменении схемы, оформление нового модуля, пары строк `values` / `values-ru`. `.nav`-бейзлайн сюда не входит — его проверяет `navCheck` в CI. |
-| [`.github/copilot-instructions.md`](../.github/copilot-instructions.md) | Общие правила ревью: шкала важности, что не комментировать, осознанные решения, инварианты. Читается и CodeRabbit, и Copilot. |
-| [`docs/agents/*.md`](./agents/) | Подробные гайды по областям — подключены как code guidelines. |
+|  [`.coderabbit.yaml`](../.coderabbit.yaml) | Bot settings, PR summary format, `path_instructions` and pre-merge checks for schema versions, modules and paired `values` and `values-ru` strings. CI handles `.nav` via `navCheck`. |
+|  [`.github/copilot-instructions.md`](../.github/copilot-instructions.md) | Severity, exclusions, deliberate choices and invariants for both CodeRabbit and Copilot. |
+|  [`docs/agents/*.md`](./agents/) | Area guides used as code guidelines. |
 
-Инструменты бота, которые дублировали бы CI, выключены: detekt и gitleaks (работают в CI) и
-osvScanner (уязвимые зависимости в CI ловит dependency-review). markdownlint, languagetool и
-yamllint тоже выключены — шумят на русскоязычной документации и длинных строках YAML.
-Включены actionlint, zizmor и shellcheck — workflow и скрипты в CI больше никто не проверяет.
-В текстах инструкций `.coderabbit.yaml` нельзя использовать
-обратные кавычки, `${…}` и обратные слэши — CodeRabbit на них ломается.
+Disable duplicate bot checks for detekt, gitleaks and osvScanner. markdownlint, languagetool and yamllint are disabled because of Russian documentation and long YAML lines. Enable actionlint, zizmor and shellcheck for workflow and script checks. Avoid backticks, `${…}` and backslashes in `.coderabbit.yaml` instruction text.
 
-Общие настройки во всех workflow, запускающих Gradle:
+Gradle workflows share these settings.
 
 ```yaml
 env:
@@ -87,490 +63,264 @@ env:
   GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
 ```
 
-`--no-configuration-cache` и `--no-daemon` — потому что раннер одноразовый: кеш конфигурации
-негде переиспользовать, а демон только держит память.
-
-JDK **21** во всех джобах, ставится в [`init-gradle`](../.github/actions/init-gradle/action.yaml).
-Раньше там стоял 17, а джоба `nav-graph` переопределяла его на 21 ради Layoutlib — разные JDK
-в разных джобах обесценивали общий build cache. Байткод при этом по-прежнему собирается
-под Java 11 (`Const.JAVA_VERSION`): версия JDK, на котором работает Gradle, и целевая версия
-байткода — разные вещи.
+Disposable runners use `--no-configuration-cache` and `--no-daemon`. [init-gradle](../.github/actions/init-gradle/action.yaml) installs JDK 21 in all jobs. Previously `nav-graph` overrode JDK 17 with 21 for Layoutlib, reducing cache reuse. Bytecode targets Java 11 (`Const.JAVA_VERSION`).
 
 ## CI (`ci.yml`)
 
-Триггеры — `pull_request` (любая ветка), `push` в `master` и `workflow_call`: релизный
-`cd_release.yml` вызывает CI гейтом перед публикацией (см. [CD: релиз](#cd-релиз-cd_releaseyml)).
-Ветки без PR CI не гоняют намеренно: у `push` и `pull_request` разные `github.ref`, а значит
-разные группы `concurrency`, и раньше каждый push в ветку с открытым PR запускал прогон дважды.
-По той же причине нет и `push` в `releases/**`: его прогон дублировал бы гейт релиза и делил бы
-с ним группу `concurrency` — один прогон отменял бы другой вместе с публикацией.
-Прогон на устаревший коммит отменяется (`concurrency` + `cancel-in-progress`), кроме `master`.
+Triggers include `pull_request`, pushes to `master` and `workflow_call` from [release](#cd-release-cd_releaseyml). Branch pushes would duplicate PR runs because `github.ref` and concurrency groups differ. A `releases/**` push could cancel the release gate sharing its group. `cancel-in-progress` cancels obsolete runs except on master.
 
-**Гейт релиза** — вход `release-gate: true` у `workflow_call`. В этом режиме джоба `changes` не
-запускается (фильтра по диффу нет, проверки идут всегда), `run-tests` гоняет полный `test`, как на
-`master`, а рекомендательная `dependency-analysis` пропускается — иначе публикация ждала бы её
-до получаса ради текста, который ничего не блокирует. Пропускается и `build-release`: release
-там и так собирают `build-apk` и `build-aab` настоящим ключом.
+`release-gate: true` bypasses `changes` and runs full `test`. It skips advisory `dependency-analysis`, which can take half an hour, and `build-release` because `build-apk` and `build-aab` already sign the release.
 
-**Правки только документации пропускают Gradle. Проверка agent-checks выполняется всегда.** Первой идёт лёгкая джоба `changes`
-([`dorny/paths-filter`](https://github.com/dorny/paths-filter)): если все изменённые файлы —
-`**/*.md` или `docs/**`, остальные джобы пропускаются (`skipped`). В PR список файлов берётся
-из API (`pull-requests: read`), при push — `git diff` с коммитом, который был в ветке до push.
-Фильтр стоит на уровне джоб, а не `paths-ignore` воркфлоу: пропущенный воркфлоу не создаёт
-чек-ранов, и PR с правками только в `*.md` навсегда зависал бы в «Expected — Waiting for status
-to be reported» по required-чекам ruleset `master`. Пропущенная джоба, наоборот, засчитывается
-как пройденная. Условие у джоб — `code != 'false'`, а не `== 'true'`: если сама `changes`
-упала, выход пустой, и проверки запускаются, а не пропускаются молча. Secret scan
-(`security.yml`) фильтра не имеет — секрет может утечь и в Markdown.
+`agent-checks` always runs. [dorny/paths-filter](https://github.com/dorny/paths-filter) in `changes` skips Gradle for `**/*.md` and `docs/**` only. PRs use the API (`pull-requests: read`), pushes use `git diff` against the previous commit. Job-level filtering lets skipped checks count as passed. Workflow-level `paths-ignore` would leave required checks waiting indefinitely. `code != 'false'` runs checks even if `changes` fails with no output. `security.yml` scans Markdown too.
 
-Тринадцать джоб проверок ждут только `changes`, а между собой не связаны `needs`: падение одной
-не останавливает остальные, и в сводке прогона видно сразу все проблемы. Двенадцать из них
-блокирующие, `dependency-analysis` — рекомендательная (`continue-on-error`).
+Thirteen checks depend only on `changes`. Twelve block merging. `dependency-analysis` is advisory with `continue-on-error`.
 
-| Джоба | Команда / action | Что проверяет | Артефакты и отчёты |
+| Job | Command or action | Checks | Reports |
 |---|---|---|---|
-| `build-app` | `./gradlew assembleDebug` | Проект компилируется. | `debug-apk`; таблица времени сборки в Step Summary. |
-| `build-release` | `./gradlew :app:assembleRelease` (одноразовый ключ подписи) | Release собирается: R8 и шринк ресурсов проходят с текущими `proguard-rules.pro`. Не идёт в гейте релиза. | `r8-missing-rules` при падении. |
-| `run-tests` | `./gradlew test` (master) / `runAffectedUnitTests` (ветки и PR) | Юнит-тесты (JVM + Robolectric) и архитектурные тесты `:konsist`. | Аннотации на упавших тестах в diff, `unit-tests-html` при падении. |
-| `check-dependency-guard` | `./gradlew :app:dependencyGuard` | Release-classpath не разошёлся со слепком. | — |
-| `dependency-analysis` | `./gradlew buildHealth` | Неиспользуемые и неверно объявленные зависимости. Не блокирует (`continue-on-error`). | `dependency-analysis-report`; первые 200 строк отчёта в Step Summary. |
-| `run-coverage` | [`actions/coverage`](../.github/actions/coverage/action.yml) | Порог покрытия Kover. | `kover-coverage-html`; таблица LINE/BRANCH в Step Summary. |
-| `run-lint` | `./gradlew lint` | Android Lint + кастомные чекеры модуля `:lint`. | `lint-html` (HTML-отчёты всех модулей). |
-| `run-detekt` | `./gradlew detekt --continue` | Статический анализ Kotlin, включая Compose-правила (`io.nlopez.compose.rules`). | `detekt.html`, SARIF в Code Scanning, Markdown в Step Summary. |
-| `run-ktlint` | [`actions/ktlint`](../.github/actions/ktlint/action.yml) | Форматирование/стиль. | `ktlint-html-report`, SARIF в Code Scanning, Markdown в Step Summary. |
-| `check-app-size` | `./gradlew :app:analyzeDebugBundle` | Размер приложения (Ruler). | `ruler-report.html`. |
-| `check-module-graph` | `./gradlew :app:assertModuleGraph` + `generateModulesGraphvizText` | Архитектурные границы модулей. | `all_modules.png` (Graphviz), DOT-граф в Step Summary. |
-| `check-architecture` | `./gradlew aalekhCheck` (+ `aalekhReport`, `aalekhDiff` в PR) | Слои, изоляция фич, циклы, ratchet метрик — см. [Aalekh](./aalekh.md). | `aalekh-report`, SARIF в Code Scanning, комментарий с diff архитектуры в PR. |
-| `nav-graph` | `./gradlew navCheck --continue` + [`actions/nav-graph`](../.github/actions/nav-graph/action.yml) | Граф навигации из аннотаций совпадает с бейзлайнами `*/nav/*.nav`; карта экранов и галерея `@Preview` собираются без ошибок. | `nav-graph-report` (PNG + интерактивный HTML + `index.html`); результат `navCheck` с диффом расхождения и таблицы экранов/переходов в Step Summary. |
+|  `build-app` | `./gradlew assembleDebug` | Compilation | `debug-apk` and build timing summary |
+|  `build-release` | `./gradlew :app:assembleRelease` with a disposable key | R8 and shrink rules. Skipped in release gate. | `r8-missing-rules` on failure |
+|  `run-tests` | `./gradlew test` on master, `runAffectedUnitTests` on PRs | JVM, Robolectric and `:konsist` | Inline failures and `unit-tests-html` |
+|  `check-dependency-guard` | `./gradlew :app:dependencyGuard` | Release classpath snapshot | — |
+|  `dependency-analysis` | `./gradlew buildHealth` | Unused or incorrect dependencies. Advisory. | `dependency-analysis-report` and first 200 lines in summary |
+|  `run-coverage` | [`actions/coverage`](../.github/actions/coverage/action.yml) | Kover threshold | `kover-coverage-html` and LINE/BRANCH summary |
+|  `run-lint` | `./gradlew lint` | Android Lint and custom `:lint` rules | `lint-html` |
+|  `run-detekt` | `./gradlew detekt --continue` | Kotlin and Compose rules | `detekt.html`, SARIF and Markdown summary |
+|  `run-ktlint` | [`actions/ktlint`](../.github/actions/ktlint/action.yml) | Formatting and style | `ktlint-html-report`, SARIF and Markdown summary |
+|  `check-app-size` | `./gradlew :app:analyzeDebugBundle` | Ruler app size | `ruler-report.html` |
+|  `check-module-graph` | `./gradlew :app:assertModuleGraph` + `generateModulesGraphvizText` | Module boundaries | `all_modules.png` and DOT summary |
+|  `check-architecture` | `./gradlew aalekhCheck` plus `aalekhReport` and PR `aalekhDiff` | Layers, isolation, cycles and metrics. See [Aalekh](./aalekh.md). | `aalekh-report`, SARIF and PR diff |
+|  `nav-graph` | `./gradlew navCheck --continue` + [`actions/nav-graph`](../.github/actions/nav-graph/action.yml) | Navigation baselines `*/nav/*.nav`, map and `@Preview` gallery | `nav-graph-report` with PNG, HTML, `index.html` and summary of differences, screens and transitions |
 
-### Как устроены отдельные джобы
+### How individual jobs work
 
-**`build-release`.** R8 и шринк ресурсов включены только для release (`AndroidAppConventionPlugin`),
-а `build-app` собирает debug, поэтому без этой джобы сломанное keep-правило или `Missing class`
-всплывали лишь в `cd_release.yml` — в момент релиза. Релизного keystore в CI нет и быть не
-должно: в джобе выполняется код PR, а секрет `JKS_KS` доступен только CD. Поэтому шаг
-`keytool -genkeypair` создаёт в `$RUNNER_TEMP` одноразовый ключ, и сборка подписывается им через
-`-Pandroid.injected.signing.*`: проверяется сборка, а не подпись, `signingConfig` в
-`build-logic` не трогается, и релиз без keystore по-прежнему падает, а не уходит с чужой подписью.
-`uploadCrashlyticsMappingFileRelease` исключён (`-x`): маппинг PR-сборки в Firebase не нужен.
-При падении `missing_rules.txt`, который пишет R8, уходит артефактом `r8-missing-rules` — его
-правила переносят в `app/proguard-rules.pro` (см. [команды](./commands.md#релизная-сборка-локально)).
-Джоба ловит ошибки сборки, но не крэши в рантайме из-за вырезанного рефлексией класса: для
-этого release-APK нужно запускать. Отдельная джоба, а не шаг в `build-app`: debug и release —
-разные варианты, общих задач компиляции у них почти нет, и шаг лишь удлинил бы `build-app`
-на время R8 вместо параллельного прогона.
+**`build-release`.** R8 and shrinking run only for release in `AndroidAppConventionPlugin`. Without this job missing classes and keep-rule errors surface only during publication. PRs never receive `JKS_KS`. `keytool -genkeypair` creates a disposable key in `$RUNNER_TEMP` and `-Pandroid.injected.signing.*` signs the test build without modifying `signingConfig`. Exclude `uploadCrashlyticsMappingFileRelease` via `-x`. R8 emits `missing_rules.txt` as `r8-missing-rules` for [review](./commands.md#local-release-build). Runtime reflection failures require actually launching the APK. Release runs in parallel because it shares little compilation work with debug.
 
-**`run-coverage`.** Вся логика — в composite action `coverage`: сначала генерируются
-отчёты (`:koverHtmlReportFull`, `:koverXmlReportFull`), потом Python-скрипт парсит XML и
-печатает таблицу покрытия в `$GITHUB_STEP_SUMMARY`, и только затем запускается гейт
-`:koverVerifyFull`. Порядок важен: HTML-отчёт и сводка доступны, даже если порог не пройден.
-Само число порога задаётся **только** в корневом `build.gradle.kts`
-(константа `minLineCoverage`, она уходит в `kover { reports { verify { rule { minBound(...) } } } }`)
-— CI его не дублирует.
-Подробности про фильтры и что исключено из знаменателя — в [Testing & Coverage](./testing.md).
+**`run-coverage`.** The `coverage` action runs `:koverHtmlReportFull` and `:koverXmlReportFull`, then Python writes the XML summary to `$GITHUB_STEP_SUMMARY` before `:koverVerifyFull`. Reports survive gate failure. Only root `build.gradle.kts` defines `minLineCoverage` inside `kover { reports { verify { rule { minBound(...) } } } }`. See [testing](./testing.md).
 
-**`run-detekt`.** Шаг с Detekt помечен `continue-on-error: true`, чтобы успели выполниться
-шаги публикации отчётов; фактический провал джобы делает последний шаг — `grep -q "<error"`
-по `detekt.xml`. SARIF уходит в GitHub Code Scanning с `category: detekt`.
-Detekt запускается одной агрегированной задачей по всему репозиторию, поэтому плагин
-Compose-правил (`detektPlugins(libs.detekt.compose)`) подключён только в корневом
-`build.gradle.kts` и проверяет `app`, `core:*` и `feature:*` разом; сами правила — секция
-`Compose:` в `config/detekt/detekt.yml`. Версия плагина привязана к detekt: compose-rules
-0.5+ требуют detekt 2.x, поэтому на detekt 1.23.x используется линейка 0.4, и Renovate
-не поднимает её выше `0.5.0`.
+**`run-detekt`.** `continue-on-error: true` allows reports to upload before `grep -q "<error"` on `detekt.xml` fails the job. SARIF uses `category: detekt`. The root task checks all modules with `detektPlugins(libs.detekt.compose)` and `Compose:` in `config/detekt/detekt.yml`. Compose rules 0.5+ require Detekt 2.x. With 1.23.x use 0.4 and limit Renovate below 0.5.0.
 
-**`run-ktlint`.** `ktlintCheck --continue` собирает SARIF по всем модулям, action склеивает
-их в один `merged-ktlint.sarif` через `jq`, отдельно строит подробный Markdown-отчёт
-(таблица «модуль → число нарушений» + список с файлами и строками), а
-[`actions/report-renderer`](../.github/actions/report-renderer/action.yml) рендерит его в
-HTML через Pandoc.
+**`run-ktlint`.** `ktlintCheck --continue` collects module SARIF. `jq` merges it into `merged-ktlint.sarif`. [report-renderer](../.github/actions/report-renderer/action.yml) uses Pandoc for the Markdown report with module counts, files and lines.
 
-**`check-module-graph`.** Задача `:app:assertModuleGraph` раскрывается в две:
-`assertMaxHeight` (высота графа — 6 рёбер, зафиксирована по факту без запаса) и
-`assertRestrictions` (запрещённые рёбра регулярками). Правила живут в
-[`ModuleGraphConventionPlugin`](../build-logic/convention/src/main/kotlin/ModuleGraphConventionPlugin.kt)
-и дополняют, а не дублируют `CheckConventionsPlugin`: самое ценное — `:core:domain` не имеет
-права зависеть от data-слоя, чего проверка конвеншенов не ловит вовсе. Оговорка: задача
-не считает свою конфигурацию входом, поэтому после правки правил локально нужен
-`--rerun-tasks`; в CI каждый прогон и так с чистого листа.
-Параллельно архитектуру проверяет конвеншен-плагин `soft.divan.check.conventions`
-([`CheckConventionsPlugin.kt`](../build-logic/convention/src/main/kotlin/CheckConventionsPlugin.kt)):
-он на `projectsEvaluated` обходит все модули и падает `GradleException`, если
-`core` зависит от `feature`, `feature:*:api` — от `impl`, или один `impl` — от чужого `impl`.
-Работает это на **любом** запуске Gradle, а не только в этой джобе.
+**`check-module-graph`.** `:app:assertModuleGraph` runs `assertMaxHeight` (six edges) and `assertRestrictions` (regexes). [ModuleGraphConventionPlugin](../build-logic/convention/src/main/kotlin/ModuleGraphConventionPlugin.kt) prevents domain → data. Run `--rerun-tasks` locally after changing rules because configuration is not an input. [CheckConventionsPlugin](../build-logic/convention/src/main/kotlin/CheckConventionsPlugin.kt) runs at `projectsEvaluated` on every build. `soft.divan.check.conventions` throws `GradleException` on core → feature, feature API → impl or cross-feature impl dependencies.
 
-**`nav-graph`.** Гейт `navCheck` (граф навигации из аннотаций совпадает с закоммиченными
-`*/nav/*.nav`, см. [nav-graph.md](./nav-graph.md#бейзлайн-nav)) и отчёт с картой экранов
-живут в одной джобе. Гейт встроен шагом, а не отдельной джобой: `navCheck` нужен только KSP
-модулей с разметкой, а этот KSP джоба и так выполняет ради отчёта. Отдельная джоба была бы
-ещё одной холодной сборкой; шаг стоит одну лишнюю фазу конфигурации Gradle.
+**`nav-graph`.** `navCheck` uses the same KSP work needed for the report. A separate job would require another cold build. See [baselines](./nav-graph.md#baseline-nav).
 
 ```mermaid
 flowchart LR
-    setup["android-setup"] --> check["navCheck --continue<br/>(только KSP)"]
-    check -->|"success / failure"| render["actions/nav-graph<br/>рендер Layoutlib"]
+    setup["android-setup"] --> check["navCheck --continue<br/>(KSP only)"]
+    check -->|"success / failure"| render["actions/nav-graph<br/>Layoutlib rendering"]
     render --> upload["upload nav-graph-report<br/>(if: always)"]
-    check -.->|"результат + дифф"| summary["Step Summary"]
-    render -.->|"таблицы экранов<br/>и переходов"| summary
+    check -.->|"result and diff"| summary["Step Summary"]
+    render -.->|"screen and transition<br/>tables"| summary
 ```
 
-* `navCheck` идёт **первым и отдельным вызовом Gradle**. Рендер превью через Layoutlib бывает
-  flaky; в общем вызове с экспортом его падение остановило бы сборку, и результат `navCheck`
-  остался бы неизвестным. `--continue` — чтобы при расхождении увидеть все модули сразу.
-  Дифф из блоков «What went wrong» (пути — относительно репозитория) уходит в Step Summary.
-* Рендер выполняется с `if: success() || steps.nav-check.outcome == 'failure'`: и при красном
-  `navCheck` (по карте видно, что поменялось), но не после упавшего checkout/setup.
-  Загрузка `nav-graph-report` — `if: always()`.
-* Джобу валит и `navCheck`, и, как раньше, падение рендера, но шаги разделены: зелёный
-  «Check nav graph baselines» значит, что граф в порядке, даже если джоба красная.
+Run `navCheck --continue` first in a separate Gradle invocation so flaky Layoutlib rendering cannot hide mismatches. The summary includes relative paths from “What went wrong”. Render with `if: success() || steps.nav-check.outcome == 'failure'` even after failed checks, except when setup fails. Upload with `if: always()`. Either step can fail the job. If navigation changed intentionally, run `./gradlew navDump` and commit `.nav`. Otherwise investigate missing or extra transitions.
 
-Расхождение лечится `./gradlew navDump` и коммитом `.nav` — если изменение навигации
-осознанное. Иначе это сигнал, что экран потерял или получил переход по ошибке.
+**`run-tests`.** Master runs `./gradlew test`. [AffectedModuleDetector](https://github.com/dropbox/AffectedModuleDetector) compares against the master merge base for `runAffectedUnitTests` and includes reverse dependencies. Use `fetch-depth: 0`. Changes to `gradle/libs.versions.toml`, `build-logic`, root `*.gradle.kts` and `gradle.properties` trigger a full run through `pathsAffectingAllModules`. Run `:konsist` separately because it reads all sources. `mikepenz/action-junit-report` annotates failed tests.
 
-**`run-tests`.** На `master` гоняется полный `./gradlew test`. На ветках и в PR —
-`runAffectedUnitTests` из плагина
-[AffectedModuleDetector](https://github.com/dropbox/AffectedModuleDetector): он сравнивает
-диффс merge-base `master`, строит список изменённых модулей и их обратных зависимостей и
-запускает тесты только для них. Поэтому `checkout` здесь с `fetch-depth: 0` — без полной
-истории merge-base не найти. Правка `gradle/libs.versions.toml`, `build-logic`, корневых
-`*.gradle.kts` или `gradle.properties` считается задевающей всё (`pathsAffectingAllModules`)
-и возвращает полный прогон. Модуль `:konsist` из детектора исключён и запускается явно: он
-читает исходники всех модулей с диска, и граф зависимостей Gradle этой связи не видит.
-Результаты публикует `mikepenz/action-junit-report` — упавший тест виден аннотацией прямо
-на строке, а не только в логе.
+**Dependencies.** Splitting jobs prevents an advisory failure from skipping the gate.
 
-**`check-dependency-guard` и `dependency-analysis`.** Две проверки, намеренно разнесённые
-по разным джобам: сначала они были склеены, и падение рекомендательного отчёта утаскивало
-за собой блокирующий гейт, который даже не успевал запуститься.
-
-* `buildHealth` ([dependency-analysis](https://github.com/autonomousapps/dependency-analysis-gradle-plugin))
-  — **рекомендательный**: ищет неиспользуемые зависимости, `api` вместо `implementation`
-  и использование транзитивных зависимостей без явного объявления. Все категории настроены
-  на `severity("warn")` в корневом `build.gradle.kts`: на текущей кодовой базе отчёт занимает
-  ~950 строк, и разбирать его нужно постепенно. По мере разбора категории переводятся
-  на `fail` поштучно. Джоба помечена `continue-on-error` и не входит в required-чеки:
-  на холодном кэше это ~6700 задач и заметно дольше остальных джоб, поэтому merge её
-  не ждёт. Там же свои настройки памяти. Задачи плагина исполняются через
-  `IsolatedClassloaderWorker` — каждый work item получает собственный classloader, и его
-  классы оседают в Metaspace. Дефолтного `-XX:MaxMetaspaceSize=1g` из `gradle.properties`
-  на такой объём не хватает: джоба падала с `OutOfMemoryError: Metaspace`. Поэтому здесь
-  `-XX:MaxMetaspaceSize=2g` и `--max-workers=2` вместо `--parallel`.
-  Локально это воспроизводится только с `--rerun-tasks`: на тёплом кэше почти все задачи
-  становятся `UP-TO-DATE`, и холодный путь не проверяется вовсе.
-* `:app:dependencyGuard` ([dependency-guard](https://github.com/dropbox/dependency-guard))
-  — **блокирующий**: сверяет release-runtime-classpath приложения со слепком
-  [`app/dependencies/releaseRuntimeClasspath.txt`](../app/dependencies/releaseRuntimeClasspath.txt).
-  Любое изменение дерева зависимостей, включая транзитивное, приезжает в PR явным diff'ом.
-  Обновить слепок осознанно: `./gradlew :app:dependencyGuardBaseline`.
+- [dependency-analysis](https://github.com/autonomousapps/dependency-analysis-gradle-plugin) checks unused dependencies, excessive `api` and undeclared transitive usage. `buildHealth` reports around 950 lines at `severity("warn")`. Resolve categories before promoting them to `fail`. The nonblocking job can run around 6,700 cold tasks. `IsolatedClassloaderWorker` allocates a classloader per item. To prevent `OutOfMemoryError: Metaspace`, replace `-XX:MaxMetaspaceSize=1g` and `--parallel` with `-XX:MaxMetaspaceSize=2g` and `--max-workers=2`. Locally use `--rerun-tasks` to avoid warm-cache skips.
+- [dependency-guard](https://github.com/dropbox/dependency-guard) checks [releaseRuntimeClasspath.txt](../app/dependencies/releaseRuntimeClasspath.txt). Review all transitive changes before running `./gradlew :app:dependencyGuardBaseline`.
 
 ## Security (`security.yml`)
 
-Две джобы, триггеры — вызов из `cd_release.yml`, `pull_request` и `push` в `master` или `releases/**`.
+Runs from `cd_release.yml`, PRs and pushes to `master` or `releases/**`.
 
-* **`secret-scan`** — [gitleaks](https://github.com/gitleaks/gitleaks-action) по всей истории
-  (`fetch-depth: 0`, иначе секрет, удалённый последним коммитом, не найдётся). Прямо
-  поддерживает требование [`docs/agents/security.md`](./agents/security.md): `API_TOKEN`,
-  `YANDEX_CLIENT_ID` и JWT живут только в `local.properties` и CI-секретах, а пароли от
-  keystore — только в переменных окружения (в CI — из секретов `JKS_*`). Лицензия нужна только организациям — для личного аккаунта бесплатно.
-  Отдельный шаг разбирает SARIF через `jq` и пишет результат в Step Summary: на зелёном
-  прогоне — сколько правил отработало, на красном — таблица «правило → файл → строка».
-  Значение найденного секрета (`region.snippet`) в сводку намеренно не попадает:
-  напечатанный в лог публичного репозитория, он утёк бы второй раз.
-  В Code Scanning SARIF **не** загружается — этого не рекомендуют сами авторы gitleaks:
-  алерт там можно закрыть как resolved, тогда как секрет остаётся в истории git и
-  остаётся скомпрометированным. Лечение всегда одно — ротация самого секрета.
-* **`dependency-review`** (только на PR) — блокирует добавление зависимости с известной
-  уязвимостью уровня `high` и выше. Работает поверх графа, который публикует
-  `dependency-submission.yml`, поэтому без него бесполезен.
+- `secret-scan` uses [gitleaks](https://github.com/gitleaks/gitleaks-action) with `fetch-depth: 0` to detect secrets even after removal. See [security rules](./agents/security.md). Keep `API_TOKEN`, `YANDEX_CLIENT_ID` and JWT out of source and keystore passwords in environment variables from `JKS_*`. A license is required for organizations. `jq` reports rule counts or rule, file and line from SARIF without `region.snippet`. Do not upload SARIF to Code Scanning. Closing alerts cannot revoke leaked credentials. Rotate the secret.
+- `dependency-review` blocks high or greater vulnerabilities on PRs using the graph submitted by `dependency-submission.yml`.
 
-## Доска задач (`board.yml`, `ci-failure.yml`)
+## Task board (`board.yml`, `ci-failure.yml`)
 
-Эти два workflow не проверяют код, а ведут доску задач; модель доски описана в
-[Доске задач](./task-tracking.md), здесь — только то, что нужно знать про CI.
+See [task tracking](./task-tracking.md).
 
-* **`board.yml`** — три независимые джобы: `branch-started` (push ветки `feature/FM-*`),
-  `pr-sync` (события `pull_request`, только PR из этого же репозитория) и `digest`
-  (понедельник 06:23 UTC и ручной запуск; по умолчанию ручной запуск только печатает
-  сводку). Расписание не на нулевой минуте: в начале часа GitHub под пиковой нагрузкой и
-  может задержать или отбросить запуск по расписанию. Вся логика — в
-  [`.github/scripts/board.py`](../.github/scripts/board.py).
-* **`ci-failure.yml`** — реагирует на завершение `CI` и `Security` на `master`. Логика — в
-  [`ci_failure.py`](../.github/scripts/ci_failure.py). Событие `workflow_run` работает только с
-  файла из ветки по умолчанию, поэтому workflow включается после мержа в `master`.
-* Доску меняет секрет `PROJECT_TOKEN` (classic PAT, scope `project`): токен Actions не может
-  менять доски пользователя. Остальные операции идут с токеном Actions и минимальными правами
-  (`pull-requests: write`, `issues: write`).
-* Скрипты — на stdlib Python, их чистая логика покрыта тестами; в CI они не подключены:
-  `python3 -m unittest discover -s .github/scripts -p 'test_*.py'`.
+- [board.py](../.github/scripts/board.py) handles `branch-started` on `feature/FM-*` pushes, `pr-sync` on same-repository PRs and `digest` on Monday at 06:23 UTC or manually. Manual runs print by default. Avoid the top of the hour because scheduled events may be delayed or dropped.
+- [ci_failure.py](../.github/scripts/ci_failure.py) reacts to CI and Security completion on master. `workflow_run` requires the default branch.
+- `PROJECT_TOKEN` is a classic PAT with `project` scope for the personal board. Other operations use minimal Actions permissions (`pull-requests: write` and `issues: write`).
+- `agent-checks` runs the script tests. Locally use `python3 -m unittest discover -s .github/scripts -p 'test_*.py'`.
 
-## CD: тестовые сборки (`cd_tests.yml`)
+## CD: test builds (`cd_tests.yml`)
 
-Триггер — `push` в `tests/**` либо ручной `workflow_dispatch`.
+Push to `tests/**` or use `workflow_dispatch`.
 
 ```mermaid
 flowchart LR
-    b["build-app<br/>:app:assembleDebug"] --> t["report-telegram<br/>APK в чат (тред «test»)"]
+    b["build-app<br/>:app:assembleDebug"] --> t["report-telegram<br/>APK to test thread"]
     b --> f["distribute-app-firebase<br/>Firebase App Distribution"]
 ```
 
-`build-app` собирает debug-APK и заливает его артефактом `app-debug`; обе следующие джобы
-скачивают этот артефакт (пересборки нет). Телеграм-джоба помечена `continue-on-error: true` —
-недоступность бота не должна валить доставку. Раздача в Firebase идёт на группы из секрета
-`FIREBASE_GROUPS`, в release notes попадают версия, ветка, сообщение коммита и ссылка на прогон.
+`build-app` uploads `app-debug` once. Both distribution jobs download it. Telegram uses `continue-on-error: true`. Firebase targets `FIREBASE_GROUPS` and includes version, branch, commit message and run link.
 
-## CD: релиз (`cd_release.yml`)
+## CD: release (`cd_release.yml`)
 
-Триггер — `push` в `releases/**` либо `workflow_dispatch`.
-
-У push-триггера есть `paths-ignore: '**.md'`, и после push новой ветки, которая указывает на
-уже существующий коммит (например, `git push origin origin/master:refs/heads/releases/v.X.Y.Z`),
-прогона может не быть: так было с `releases/v.0.2.0`. Перед ручным запуском проверь, что
-прогона действительно нет (`gh run list --workflow cd_release.yml --branch releases/v.X.Y.Z`),
-иначе релиз соберётся дважды. Если нет — запусти на этой ветке:
-`gh workflow run cd_release.yml --ref releases/v.X.Y.Z` (версия берётся из имени ветки и так).
+Push to `releases/**` or use `workflow_dispatch`. With `paths-ignore: '**.md'` a new branch pointing to an existing commit (e.g. `git push origin origin/master:refs/heads/releases/v.X.Y.Z`) may not trigger a run, as on `releases/v.0.2.0`. Check `gh run list --workflow cd_release.yml --branch releases/v.X.Y.Z` before using `gh workflow run cd_release.yml --ref releases/v.X.Y.Z` to avoid duplicate builds.
 
 ```mermaid
 flowchart LR
-    v["validate-version<br/>парсит имя ветки"] --> apk["build-apk<br/>assembleRelease"]
+    v["validate-version<br/>parse branch name"] --> apk["build-apk<br/>assembleRelease"]
     v --> aab["build-aab<br/>bundleRelease"]
     v --> gate["quality-gate<br/>ci.yml, release-gate: true"]
     v --> device["device-tests"]
     v --> scan["secret-scan"]
     device & scan --> tg & play & gh
-    apk --> tg["report-telegram<br/>APK в чат (тред «release»)"]
+    apk --> tg["report-telegram<br/>APK to release thread"]
     aab --> play["publish-play<br/>Google Play, track=internal, status=draft"]
-    apk --> gh["github-release<br/>черновик релиза: тег v.X.Y.Z,<br/>APK + AAB, авто-changelog"]
+    apk --> gh["github-release<br/>draft release: tag v.X.Y.Z,<br/>APK + AAB, generated changelog"]
     aab --> gh
     gate --> tg
     gate --> play
     gate --> gh
 ```
 
-[Инструментальные тесты](../.github/workflows/device-tests.yml) проверяют SQLCipher, Keystore и хранилище на эмуляторах API 30 и 36. Запуск по понедельникам в 03:17 UTC, вручную, при изменении workflow или androidTest в PR и перед публикацией. Отчёты хранятся 7 дней. На локальном эмуляторе запусти `./gradlew :core:database:connectedDebugAndroidTest :core:security:connectedDebugAndroidTest :core:data:connectedDebugAndroidTest`. Ручная матрица устройств остаётся обязательной.
+[Device tests](../.github/workflows/device-tests.yml) cover SQLCipher, Keystore and storage on API 30 and 36. They run Monday at 03:17 UTC, manually, on workflow or androidTest PR changes and before publication. Reports last seven days. Use `./gradlew :core:database:connectedDebugAndroidTest :core:security:connectedDebugAndroidTest :core:data:connectedDebugAndroidTest` locally. The manual device matrix is still required.
 
-Для отправки в Telegram, Play и создания черновика GitHub нужны успешные `device-tests`, [secret-scan](../.github/workflows/security.yml) и `quality-gate`. Первые два запускаются без передачи секретов приложения.
+Telegram, Play and GitHub drafts depend on `device-tests`, [secret-scan](../.github/workflows/security.yml) and `quality-gate`. The first two receive no app secrets.
 
-**Публикация только после зелёного гейта.** Джоба `quality-gate` вызывает `ci.yml` как reusable
-workflow с `release-gate: true` — те же проверки, что в CI, полным прогоном. Сборки APK и AAB
-идут параллельно с ним, чтобы не удлинять релиз, а всё, что уходит наружу (`report-telegram`,
-`publish-play`, `github-release`), стоит в `needs:` на гейт: упал хоть один блокирующий чек —
-публикации пропускаются. Гейт ждёт `validate-version`, чтобы не гонять проверки на ветке с
-неверным именем. Права токена вызывающая джоба выдаёт явно: права вложенных джоб не могут
-превышать её собственные, а `ci.yml` нужны `security-events: write` (SARIF), `checks: write`
-(отчёт о тестах) и `pull-requests: write` (комментарий Aalekh в `check-architecture`; его
-шаги идут только на `pull_request`, в релизе право не используется). Если права не покрывают
-хоть одну джобу `ci.yml`, GitHub отклоняет весь `cd_release.yml` до старта (`startup_failure`,
-без логов): новое право у джобы в `ci.yml` надо добавить и в `quality-gate`. Секреты (`API_TOKEN`, `GOOGLE_SERVICES_JSON`) передаются через
-`secrets: inherit`.
+`quality-gate` invokes `ci.yml` with `release-gate: true` after `validate-version`. APK and AAB builds run concurrently. Any blocking failure skips `report-telegram`, `publish-play` and `github-release`. The caller must grant `security-events: write` for SARIF, `checks: write` for tests and `pull-requests: write` for the PR-only Aalekh comment. Missing permissions cause `startup_failure` without logs. Keep the caller in sync with CI. `secrets: inherit` passes `API_TOKEN` and `GOOGLE_SERVICES_JSON`.
 
-Джоба `github-release` создаёт именно **черновик**: тег и release notes GitHub собирает сам
-(`generate_release_notes: true` — из PR и коммитов с прошлого тега), а публикует релиз
-человек кнопкой Publish. Симметрично `status: draft` в Play — ни одна из двух публикаций
-не происходит автоматически. Версии `0.x` (до v1.0) помечаются **pre-release**
-(`validate-version` отдаёт `prerelease`): это превью, и `releases/latest` их не показывает,
-поэтому README ведёт на страницу `releases`, а бейдж релиза — с `include_prereleases`.
+`github-release` creates a draft with `generate_release_notes: true` from changes since the previous tag. A person publishes it. `validate-version` marks 0.x as `prerelease`. These are omitted from `releases/latest`, so README links to `releases` and uses `include_prereleases` for the badge.
 
-**Firebase обязателен только здесь.** Сборки `build-apk` и `build-aab` вызывают `android-setup`
-с `google-services-required: 'true'`: без секрета `GOOGLE_SERVICES_JSON` прогон падает, а не
-выпускает релиз без Crashlytics. В остальных workflow секрет необязателен (см. «Composite actions»).
+`build-apk` and `build-aab` require Firebase via `google-services-required: 'true'` in `android-setup`. Other workflows allow missing configuration.
 
-**Версия берётся из имени ветки.** Джоба `validate-version` требует, чтобы ветка
-заканчивалась на `v.X.Y.Z` (например `releases/v.1.2.3`), иначе прогон падает. Из неё
-вычисляются:
+`validate-version` requires a `v.X.Y.Z` branch suffix, e.g. `releases/v.1.2.3`.
 
 ```
 VERSION_NAME = X.Y.Z
 VERSION_CODE = X * 1_000_000 + Y * 1_000 + Z
 ```
 
-и передаются в Gradle как `-PversionCode` / `-PversionName`. Конвеншен-плагин
-[`AndroidAppConventionPlugin`](../build-logic/convention/src/main/kotlin/AndroidAppConventionPlugin.kt)
-читает эти проектные свойства и подставляет их в `defaultConfig`, откатываясь на
-константы из [`Const.kt`](../build-logic/convention/src/main/kotlin/Const.kt) (`0.0.1` / `1`),
-если свойств нет — то есть локальная сборка всегда собирается как `0.0.1`.
+[AndroidAppConventionPlugin](../build-logic/convention/src/main/kotlin/AndroidAppConventionPlugin.kt) reads `-PversionCode` and `-PversionName` into `defaultConfig`. Local builds default to `0.0.1` and `1` from [Const.kt](../build-logic/convention/src/main/kotlin/Const.kt).
 
-**Подпись.** Keystore хранится в секрете `JKS_KS` в base64, шаг `Decode Keystore`
-раскладывает его в `app/release.jks` (файл в `.gitignore`). Сам `signingConfig` объявлен в
-[`ConfigureBaseAndroid.kt`](../build-logic/convention/src/main/kotlin/soft/divan/financemanager/ConfigureBaseAndroid.kt)
-и читает пароли **только** из переменных окружения `KEYSTORE_PASSWORD`, `KEY_ALIAS`,
-`KEY_PASSWORD` — в репозитории их нет. Для `:app` в release дополнительно включены
-`isMinifyEnabled` и `isShrinkResources` (R8 + шринк ресурсов).
+Decode base64 `JKS_KS` into ignored `app/release.jks`. [ConfigureBaseAndroid.kt](../build-logic/convention/src/main/kotlin/soft/divan/financemanager/ConfigureBaseAndroid.kt) reads `KEYSTORE_PASSWORD`, `KEY_ALIAS` and `KEY_PASSWORD` from the environment only. Release enables `isMinifyEnabled` and `isShrinkResources`. `r0adkll/upload-google-play@v1` prepares an `internal` draft. Final publication is manual in Play Console.
 
-**Публикация.** `r0adkll/upload-google-play@v1` кладёт AAB на трек `internal` со статусом
-`draft` — то есть релиз создаётся, но не раскатывается; финальную публикацию делает человек
-в Play Console.
+## GitHub offline demo (`public-demo.yml`)
 
-## Офлайн-демо для GitHub (`public-demo.yml`)
+Pull requests build an unsigned APK for the separate `soft.divan.financemanager.demo.public`
+package. The workflow checks R8, Lint, alignment and the final manifest. The 30-minute
+build timeout allows for a cold cache. Signing requires a manual run on master after
+Security and Android device tests pass. Specify the version and increase the version code.
+Configure the protected `public-demo` environment with a permanent key, passwords, alias
+and certificate fingerprint as described in the [build instructions](../app/README.MD#public-offline-demo).
 
-В PR собирается неподписанный APK отдельного пакета `soft.divan.financemanager.demo.public`.
-Проверяются R8, Lint, выравнивание и итоговый манифест. Лимит сборки 30 минут учитывает
-холодный кэш. Подпись доступна только при ручном запуске на master после Security и Android
-device tests. Укажи версию и возрастающий код. Для защищённого окружения `public-demo` нужны
-постоянный ключ, пароли, псевдоним и отпечаток сертификата по [инструкции](../app/README.MD).
-
-Артефакт `unsigned-demo` передаёт APK между заданиями. В `signed-demo` находятся
-`Finance-Manager-Demo.apk` и `SHA256SUMS`. Workflow не публикует релиз. Политику RU/EN
-для демо Pages копирует из `.github/pages/demo-privacy.html` при следующем деплое.
+The `unsigned-demo` artifact passes the APK between jobs. The `signed-demo` artifact contains
+`Finance-Manager-Demo.apk` and `SHA256SUMS`. The workflow leaves release publication to a
+separate step. The next Pages deployment copies the English and Russian demo privacy policy
+from `.github/pages/demo-privacy.html`.
 
 ## Pages (`pages.yml`)
 
-Сайт проекта — <https://iliavoskoboinikov.github.io/Finance-Manager/>: лендинг
-([`.github/pages/index.html`](../.github/pages/index.html)), карта навигации с галереей превью
-(`nav-graph/`) и интерактивный отчёт Aalekh (`architecture/`).
+The [project site](https://iliavoskoboinikov.github.io/Finance-Manager/) hosts the [landing page](../.github/pages/index.html), `nav-graph/` and `architecture/`. After successful master CI, `workflow_run` downloads `nav-graph-report` and `aalekh-report` and uses `actions/deploy-pages` without rebuilding. Deployment failures stay separate from CI. Manual runs select the latest successful master push with both artifacts.
 
-Воркфлоу ничего не собирает: по `workflow_run` после зелёного CI на `master` он скачивает
-артефакты `nav-graph-report` и `aalekh-report` этого прогона и выкладывает их через
-`actions/deploy-pages`. Отдельный воркфлоу, а не джоба в `ci.yml`, — чтобы сбой деплоя не красил
-CI. Ручной запуск (`workflow_dispatch`) берёт последний зелёный push в `master` с обоими
-артефактами.
-
-- Берутся только прогоны события `push` из этого репозитория: фильтр `branches` смотрит на одно
-  имя ветки, и PR из форка с веткой `master` под него тоже подходит, а его артефакты собраны чужим
-  кодом.
-- Правка только документации пропускает джобы отчётов — артефактов нет, сайт остаётся прежним.
-- Нужна настройка репозитория: Settings → Pages → Source: **GitHub Actions**. До неё деплой
-  падает, на CI это не влияет.
+Only accept pushes from this repository because a fork PR could also use a branch called master. Docs-only changes skip reports. Set Settings → Pages → Source to GitHub Actions.
 
 ## Composite actions
 
-Переиспользуемые кирпичи в `.github/actions/`:
-
-| Action | Что делает |
+| Action | Purpose |
 |---|---|
-| [`android-setup`](../.github/actions/android-setup/action.yml) | Зонтичный: checkout → `init-gradle` → `create-google-services`. Одна строка в джобе вместо трёх. Вход `google-services-required` пробрасывается в `create-google-services`. Его checkout чистит рабочий каталог (`git clean`), поэтому в джобе он идёт до `download-artifact` — как в `report-telegram` и `distribute-app-firebase`. |
-| [`init-gradle`](../.github/actions/init-gradle/action.yaml) | JDK 21 (Temurin) + `gradle/actions/setup-gradle` + `chmod +x gradlew`. |
-| [`create-google-services`](../.github/actions/create-google-services/action.yml) | Декодирует секрет `GOOGLE_SERVICES_JSON` (base64) в `app/google-services.json`. Без секрета (PR из форка) по умолчанию пропускается с предупреждением — сборка идёт без Firebase (`missingGoogleServicesStrategy = WARN`); с `required: 'true'` (релиз) падает. |
-| [`coverage`](../.github/actions/coverage/action.yml) | Kover: отчёты → сводка в Step Summary → гейт `koverVerifyFull`. |
-| [`ktlint`](../.github/actions/ktlint/action.yml) | `ktlintCheck`, склейка SARIF по модулям, подробный Markdown-отчёт. |
-| [`report-renderer`](../.github/actions/report-renderer/action.yml) | Markdown → styled HTML через Pandoc (со светлой и тёмной темой). |
-| [`build-time-report`](../.github/actions/build-time-report/action.yaml) | CSV от `build-time-tracker` → Markdown-таблица в Step Summary (`csv2md.sh`). |
-| [`draw-graph`](../.github/actions/draw-graph/action.yaml) | DOT → PNG через Graphviz. |
-| [`nav-graph`](../.github/actions/nav-graph/action.yml) | Рендер карты навигации и галереи `@Preview` (PNG + HTML), лендинг `index.html`, таблицы экранов и переходов в Step Summary. Гейт `navCheck` — не здесь, а отдельным шагом джобы. |
-| [`send-file-tg`](../.github/actions/send-file-tg/action.yaml) | Отправка файла и подписи в Telegram (`sendDocument`, поддержка тредов). Значения передаются через `env:`, текстовые поля — через `--form-string`, подпись уходит без разметки. |
-| [`send-message-tg`](../.github/actions/send-message-tg/action.yml) | Отправка текста в Telegram (`sendMessage`, поддержка тредов). Значения передаются через `env:`, текст уходит без разметки. |
+|  [`android-setup`](../.github/actions/android-setup/action.yml) | Checkout, `init-gradle` and `create-google-services`. Pass `google-services-required`. Run before downloading artifacts because checkout runs `git clean`. |
+|  [`init-gradle`](../.github/actions/init-gradle/action.yaml) | Temurin 21, `gradle/actions/setup-gradle` and `chmod +x gradlew`. |
+|  [`create-google-services`](../.github/actions/create-google-services/action.yml) | Decode `GOOGLE_SERVICES_JSON` to `app/google-services.json`. Warn when absent (`missingGoogleServicesStrategy = WARN`). Fail with `required: true`. |
+|  [`coverage`](../.github/actions/coverage/action.yml) | Kover reports, summary and `koverVerifyFull`. |
+|  [`ktlint`](../.github/actions/ktlint/action.yml) | `ktlintCheck`, SARIF merge and Markdown report. |
+|  [`report-renderer`](../.github/actions/report-renderer/action.yml) | Pandoc HTML with light and dark themes. |
+|  [`build-time-report`](../.github/actions/build-time-report/action.yaml) | Convert `build-time-tracker` CSV via `csv2md.sh`. |
+|  [`draw-graph`](../.github/actions/draw-graph/action.yaml) | Graphviz DOT to PNG. |
+|  [`nav-graph`](../.github/actions/nav-graph/action.yml) | Map and `@Preview` gallery, `index.html` and summary tables. `navCheck` runs separately. |
+|  [`send-file-tg`](../.github/actions/send-file-tg/action.yaml) | Telegram `sendDocument` with thread support, `env:` and `--form-string` for plain text captions. |
+|  [`send-message-tg`](../.github/actions/send-message-tg/action.yml) | Telegram `sendMessage` via `env:` with plain text and thread support. |
 
-## Секреты
+## Secrets
 
-Все — на уровне репозитория (GitHub Actions secrets); окружений (Environments) с
-protection rules сейчас нет.
+Repository secrets are used without environment protection rules.
 
-| Секрет | Где используется | Зачем |
+| Secret | Workflow | Purpose |
 |---|---|---|
-| `API_TOKEN` | все workflow (env) | Токен бэкенда, читается сборкой `:core:network` (локально — из `local.properties`). |
-| `GOOGLE_SERVICES_JSON` | все workflow (env) | base64 `google-services.json` для Firebase/Crashlytics. Обязателен только в `cd_release`; без него остальные сборки идут без Firebase. |
-| `JKS_KS` | `cd_release` | base64 release-keystore. |
-| `JKS_KS_PASS`, `JKS_ALIAS`, `JKS_KEY_PASS` | `cd_release` | Пароль стора, алиас и пароль ключа. |
-| `PLAY_SERVICE_ACCOUNT_JSON`, `PLAY_PACKAGE_NAME` | `cd_release` | Сервисный аккаунт и applicationId для Play Publishing API. |
-| `FIREBASE_APP_ID_DEBUG`, `FIREBASE_SERVICE_ACCOUNT`, `FIREBASE_GROUPS` | `cd_tests` | App Distribution. |
-| `TG_TOKEN`, `TG_CHAT_BUILD`, `TG_THREAD_TEST`, `TG_THREAD_RELEASE` | `cd_tests`, `cd_release` | Бот, чат и треды для отчётов о сборках. |
-| `PROJECT_TOKEN` | `board`, `ci-failure` | Classic PAT со scope `project`: менять карточки доски задач. Истекает — срок стоит отслеживать. |
-| `TG_THREAD_BOARD` | `board` | Тема чата для недельной сводки; необязателен, без него сводка уходит в общий чат. |
+|  `API_TOKEN` | All | Backend token in `:core:network`, locally `local.properties`. |
+|  `GOOGLE_SERVICES_JSON` | All | Base64 Firebase config required only for `cd_release`. |
+|  `JKS_KS` | `cd_release` | Base64 release keystore. |
+|  `JKS_KS_PASS`, `JKS_ALIAS`, `JKS_KEY_PASS` | `cd_release` | Store password, alias and key password. |
+|  `PLAY_SERVICE_ACCOUNT_JSON`, `PLAY_PACKAGE_NAME` | `cd_release` | Service account and application ID for Play Publishing API. |
+|  `FIREBASE_APP_ID_DEBUG`, `FIREBASE_SERVICE_ACCOUNT`, `FIREBASE_GROUPS` | `cd_tests` | App Distribution. |
+|  `TG_TOKEN`, `TG_CHAT_BUILD`, `TG_THREAD_TEST`, `TG_THREAD_RELEASE` | `cd_tests` and `cd_release` | Bot, chat and build threads. |
+|  `PROJECT_TOKEN` | `board` and `ci-failure` | Expiring classic PAT with `project` scope. |
+|  `TG_THREAD_BOARD` | `board` | Optional weekly digest thread. |
 
-> `YANDEX_CLIENT_ID` (см. [`app/build.gradle.kts`](../app/build.gradle.kts)) читается по той же
-> схеме «env или `local.properties`», но как CI-секрет пока **не** заведён — в CI-сборках
-> плейсхолдер пустой.
+`YANDEX_CLIENT_ID` uses environment variables or `local.properties` via [app/build.gradle.kts](../app/build.gradle.kts). CI leaves the placeholder empty.
 
-## Что на стороне Gradle
+## Gradle configuration
 
-CI намеренно тонкий, поэтому «где что настроено» полезно держать в голове:
-
-| Инструмент | Где настроен | Задача |
+| Tool | Configuration | Task |
 |---|---|---|
-| Kover (покрытие + гейт) | корневой `build.gradle.kts` | `koverHtmlReportFull`, `koverXmlReportFull`, `koverVerifyFull` |
-| Detekt (+ Compose-правила `io.nlopez.compose.rules`) | корневой `build.gradle.kts` + `config/detekt/detekt.yml` | `detekt` (xml + html + sarif + md) |
-| KtLint | `subprojects { … }` в корневом `build.gradle.kts` | `ktlintCheck` / `ktlintFormat` |
-| Android Lint + кастомные правила | конвеншен-плагины, модуль `:lint` | `lint` |
-| Ruler (размер приложения) | [`RulerConventionPlugin`](../build-logic/convention/src/main/kotlin/RulerConventionPlugin.kt) | `:app:analyzeDebugBundle` |
-| Время сборки | [`BuildTimeTrackerConventionPlugin`](../build-logic/convention/src/main/kotlin/BuildTimeTrackerConventionPlugin.kt) | CSV в `app/build/reports/buildTimeTracker/` |
-| Архитектурные границы | [`CheckConventionsPlugin`](../build-logic/convention/src/main/kotlin/CheckConventionsPlugin.kt) | выполняется на любом запуске Gradle |
-| Граф модулей | [`ModuleGraphConventionPlugin`](../build-logic/convention/src/main/kotlin/ModuleGraphConventionPlugin.kt) | `:app:assertModuleGraph` (высота + запрещённые рёбра), `:app:generateModulesGraphvizText` |
-| Архитектура на уровне классов | модуль [`:konsist`](../konsist/README.md) | `:konsist:test` (входит в обычный `test`) |
-| Анализ зависимостей | корневой `build.gradle.kts` + `AndroidBaseConventionPlugin` / `JvmLibraryConventionPlugin` | `buildHealth` |
-| Бейзлайн графа навигации | [`NavGraph.kt`](../build-logic/convention/src/main/kotlin/soft/divan/financemanager/NavGraph.kt) (`configureNavGraph()`), плагин `com.github.skydoves.navgraph` | `navCheck` / `navDump`, экспорт карты и галереи превью |
-| Слепок release-classpath | [`DependencyGuardConventionPlugin`](../build-logic/convention/src/main/kotlin/DependencyGuardConventionPlugin.kt) | `:app:dependencyGuard`, `:app:dependencyGuardBaseline` |
-| Отбор затронутых модулей | корневой `build.gradle.kts` (AffectedModuleDetector) | `runAffectedUnitTests` |
-| Диагностика скорости сборки | корневой `build.gradle.kts` (Gradle Doctor) | выполняется на любом запуске Gradle |
-| Build scan | `settings.gradle.kts` (Develocity) | `--scan -Pdevelocity.tos.agree=true` |
-| Версия и подпись | `AndroidAppConventionPlugin`, `ConfigureBaseAndroid`, `Const.kt` | `-PversionName` / `-PversionCode`, `signingConfigs` |
+|  Kover (coverage and gate) | Root `build.gradle.kts` | `koverHtmlReportFull`, `koverXmlReportFull`, `koverVerifyFull` |
+|  Detekt (+ Compose rules `io.nlopez.compose.rules`) | Root `build.gradle.kts` and `config/detekt/detekt.yml` | `detekt` (XML, HTML, SARIF and Markdown) |
+|  KtLint | `subprojects { … }` in root `build.gradle.kts` | `ktlintCheck` and `ktlintFormat` |
+|  Android Lint + custom rules | Convention plugins and `:lint` | `lint` |
+|  Ruler (app size) | [`RulerConventionPlugin`](../build-logic/convention/src/main/kotlin/RulerConventionPlugin.kt) | `:app:analyzeDebugBundle` |
+|  Build time | [`BuildTimeTrackerConventionPlugin`](../build-logic/convention/src/main/kotlin/BuildTimeTrackerConventionPlugin.kt) | CSV in `app/build/reports/buildTimeTracker/` |
+|  Architecture boundaries | [`CheckConventionsPlugin`](../build-logic/convention/src/main/kotlin/CheckConventionsPlugin.kt) | Every Gradle run |
+|  Module graph | [`ModuleGraphConventionPlugin`](../build-logic/convention/src/main/kotlin/ModuleGraphConventionPlugin.kt) | `:app:assertModuleGraph` and `:app:generateModulesGraphvizText` |
+|  Class-level architecture | module [`:konsist`](../konsist/README.md) | `:konsist:test` under `test` |
+|  Dependency analysis | Root `build.gradle.kts` and convention plugins | `buildHealth` |
+|  Navigation graph baseline | [`NavGraph.kt`](../build-logic/convention/src/main/kotlin/soft/divan/financemanager/NavGraph.kt) (`configureNavGraph()`), plugin `com.github.skydoves.navgraph` | `navCheck`, `navDump` and map export |
+|  Release classpath snapshot | [`DependencyGuardConventionPlugin`](../build-logic/convention/src/main/kotlin/DependencyGuardConventionPlugin.kt) | `:app:dependencyGuard` and `:app:dependencyGuardBaseline` |
+|  Affected modules | Root `build.gradle.kts` (AffectedModuleDetector) | `runAffectedUnitTests` |
+|  Build performance | Root `build.gradle.kts` (Gradle Doctor) | Every Gradle run |
+|  Build scan | `settings.gradle.kts` (Develocity) | `--scan -Pdevelocity.tos.agree=true` |
+|  Version and signing | `AndroidAppConventionPlugin`, `ConfigureBaseAndroid`, `Const.kt` | `-PversionName`, `-PversionCode` and `signingConfigs` |
 
-**Gradle Doctor** ([`com.osacky.doctor`](https://github.com/runningcode/gradle-doctor)) печатает
-«рецепты» после каждой сборки: промахи build cache, время в GC, зависимости от `clean`,
-незаданный `JAVA_HOME` (из-за него переключение между Android Studio и терминалом вызывает
-полную пересборку). Настроен предупреждать, а не ронять сборку: `javaHome.failOnError = false`
-и выключен `disallowMultipleDaemons` — CI и так гоняет Gradle с `--no-daemon`.
+[Gradle Doctor](https://github.com/runningcode/gradle-doctor) reports cache misses, GC, `clean` dependencies and missing `JAVA_HOME`. `javaHome.failOnError = false` and disabled `disallowMultipleDaemons` keep these advisory. CI uses `--no-daemon`.
 
-**Build scan** публикуется на публичный `scans.gradle.com`, поэтому по умолчанию выключен:
-это требует согласия с условиями использования Gradle. Включается явно одним запуском —
-`./gradlew assembleDebug --scan -Pdevelocity.tos.agree=true`.
+Build scans are off by default because they publish to `scans.gradle.com` and require acceptance of Gradle terms. The explicit opt-in command is `./gradlew assembleDebug --scan -Pdevelocity.tos.agree=true`.
 
-## Локальный прогон «как в CI»
+## Local CI checks
 
 ```bash
 ./gradlew assembleDebug test koverVerifyFull lint detekt ktlintCheck :app:assertModuleGraph :app:dependencyGuard navCheck
 ./gradlew buildHealth
 ```
 
-`buildHealth` вынесен во второй запуск намеренно: dependency-analysis добавляет по десятку
-своих задач на каждый модуль, и вместе с полной сборкой это укладывает Gradle-демон по
-памяти (`Gradle build daemon disappeared unexpectedly`). В CI они и так живут в разных
-джобах, так что проблема только локальная.
+Run `buildHealth` separately because its additional tasks can exhaust the daemon during a full build. CI uses separate jobs. For faster feedback run `./gradlew :feature:<name>:impl:check` and run full checks before push.
 
-Быстрее — проверять только затронутые модули (`./gradlew :feature:<name>:impl:check`),
-а полный набор гонять перед пушем.
+## Limitations
 
----
+- Thirteen cold builds lack shared build cache. Reuse existing jobs for checks like `navCheck`.
+- Security covers Markdown and invalid release branches on `releases/**`. Release repeats the scan and waits for `secret-scan`, `device-tests` and `quality-gate`.
+- Compose Preview screenshot tests are disabled. See [testing limitations](./testing.md#limitations).
 
-## Ограничения
+## Related tasks
 
-- **Тринадцать джоб — тринадцать холодных сборок.** Общего build cache между джобами нет,
-  поэтому новые проверки по возможности встраиваются шагом в джобу, которая уже собирает
-  нужное, — так подключён `navCheck`.
-- На `releases/**` независимая проверка Security охватывает даже изменения только в Markdown
-  и ветки с неверной версией. При сборке релиза проверка повторяется внутри `cd_release.yml`.
-  Все три канала публикации ждут `secret-scan`, `device-tests` и `quality-gate` через `needs`.
-- **Скриншот-тесты Compose Preview не подключаются** — подробности в
-  [testing.md → Ограничения](./testing.md#ограничения).
+See [area:ci](https://github.com/IliaVoskoboinikov/Finance-Manager/issues?q=is%3Aissue%20is%3Aopen%20label%3Aarea%3Aci).
 
-## Связанные задачи
-
-Открытые задачи по CI/CD — на доске, [фильтр `area:ci`](https://github.com/IliaVoskoboinikov/Finance-Manager/issues?q=is%3Aissue%20is%3Aopen%20label%3Aarea%3Aci);
-обоснование и способ исправления — в каждой карточке. Что важно знать о текущем состоянии
-пайплайна:
-
-| Задача | Что сейчас не так |
-| :--- | :--- |
-| [FM-71](https://github.com/IliaVoskoboinikov/Finance-Manager/issues/71) | в `cd_tests.yml` и `cd_release.yml` нет явного блока `permissions:` |
-| [FM-74](https://github.com/IliaVoskoboinikov/Finance-Manager/issues/74) | `YANDEX_CLIENT_ID` не передаётся в сборки CI и CD — вход через Яндекс в них не работает |
-| [FM-75](https://github.com/IliaVoskoboinikov/Finance-Manager/issues/75) | `printVersionName` не знает про `-PversionName`, Telegram-отчёты показывают неверную версию |
-| [FM-77](https://github.com/IliaVoskoboinikov/Finance-Manager/issues/77) | тесты в CI идут дважды: в `run-tests` и в `run-coverage` |
-
-## Ключевые файлы
-
-| Файл | Роль |
+| Task | Issue |
 |---|---|
-| [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) | Гейт качества на PR и push в `master`; reusable-гейт релиза. |
-| [`.github/workflows/cd_tests.yml`](../.github/workflows/cd_tests.yml) | Тестовая раздача (Telegram + Firebase). |
-| [`.github/workflows/cd_release.yml`](../.github/workflows/cd_release.yml) | Подписанный релиз и публикация в Play. |
-| [`.github/workflows/pages.yml`](../.github/workflows/pages.yml), [`.github/pages/`](../.github/pages/) | Сайт на GitHub Pages из отчётов CI. |
-| [`.github/workflows/security.yml`](../.github/workflows/security.yml) | gitleaks + dependency-review. |
-| [`.github/workflows/dependency-submission.yml`](../.github/workflows/dependency-submission.yml) | Граф зависимостей для Dependabot alerts. |
-| [`.github/workflows/board.yml`](../.github/workflows/board.yml) | Статусы карточек по веткам и PR, недельная сводка. |
-| [`.github/workflows/ci-failure.yml`](../.github/workflows/ci-failure.yml) | Красный `master` → issue. |
-| [`.github/scripts/`](../.github/scripts/) | `board.py`, `ci_failure.py` и их тесты. |
-| [`.github/renovate.json5`](../.github/renovate.json5) | Правила автообновления зависимостей и actions. |
-| [`.coderabbit.yaml`](../.coderabbit.yaml) | Настройки AI-ревьюера CodeRabbit и правила по областям кода. |
-| [`.github/copilot-instructions.md`](../.github/copilot-instructions.md) | Общие правила AI-ревью PR. |
-| [`.github/actions/`](../.github/actions/) | Composite actions: setup, отчёты, доставка. |
-| [`konsist/`](../konsist/README.md) | Архитектурные тесты уровня классов. |
-| [`app/dependencies/`](../app/dependencies/) | Слепок release-classpath (dependency-guard). |
-| [`build.gradle.kts`](../build.gradle.kts) | Kover (фильтры + порог), Detekt, KtLint. |
-| [`build-logic/convention/`](../build-logic/convention/) | Версия, подпись, R8, Ruler, build-time tracker, проверка архитектуры. |
-| [`config/detekt/detekt.yml`](../config/detekt/detekt.yml) | Правила Detekt. |
+|  [FM-71](https://github.com/IliaVoskoboinikov/Finance-Manager/issues/71) | Missing explicit `permissions:` in `cd_tests.yml` and `cd_release.yml`. |
+|  [FM-74](https://github.com/IliaVoskoboinikov/Finance-Manager/issues/74) | Missing `YANDEX_CLIENT_ID` prevents Yandex sign-in. |
+|  [FM-75](https://github.com/IliaVoskoboinikov/Finance-Manager/issues/75) | `printVersionName` ignores `-PversionName`, affecting Telegram. |
+|  [FM-77](https://github.com/IliaVoskoboinikov/Finance-Manager/issues/77) | Tests run in `run-tests` and `run-coverage`. |
 
-## Проверка демоверсии
+## Key files
 
-На PR, по расписанию и при ручном запуске после тестов хранилища выполняется Compose-тест демопакета.
-Если один набор тестов падает, второй всё равно выполняется, а проверка завершается ошибкой.
-Для обычного релиза `cd_release.yml` передаёт `storage-only: true`, поэтому демотест на выпуск не влияет.
-Демотест проверяет applicationId, отсутствие права INTERNET, переход к счетам и отсутствие инициализации Firebase.
-Локальная команда и ограничения приведены в [описании демо](../app/README.MD#offline-demo).
+| File | Role |
+|---|---|
+|  [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) | Master, PR and release gates |
+|  [`.github/workflows/cd_tests.yml`](../.github/workflows/cd_tests.yml) | Telegram and Firebase distribution |
+|  [`.github/workflows/cd_release.yml`](../.github/workflows/cd_release.yml) | Signed release and Play |
+|  [`.github/workflows/pages.yml`](../.github/workflows/pages.yml), [`.github/pages/`](../.github/pages/) | GitHub Pages |
+|  [`.github/workflows/security.yml`](../.github/workflows/security.yml) | Gitleaks and dependency review |
+|  [`.github/workflows/dependency-submission.yml`](../.github/workflows/dependency-submission.yml) | Dependabot graph |
+|  [`.github/workflows/board.yml`](../.github/workflows/board.yml) | Board and digest |
+|  [`.github/workflows/ci-failure.yml`](../.github/workflows/ci-failure.yml) | Failure issues |
+|  [`.github/scripts/`](../.github/scripts/) | Board scripts and tests |
+|  [`.github/renovate.json5`](../.github/renovate.json5) | Dependency and action updates |
+|  [`.coderabbit.yaml`](../.coderabbit.yaml) | CodeRabbit settings |
+|  [`.github/copilot-instructions.md`](../.github/copilot-instructions.md) | Review rules |
+|  [`.github/actions/`](../.github/actions/) | Setup, reports and delivery |
+|  [`konsist/`](../konsist/README.md) | Architecture tests |
+|  [`app/dependencies/`](../app/dependencies/) | Release classpath |
+|  [`build.gradle.kts`](../build.gradle.kts) | Kover, Detekt and KtLint |
+|  [`build-logic/convention/`](../build-logic/convention/) | Version, signing, R8, Ruler, timing and architecture |
+|  [`config/detekt/detekt.yml`](../config/detekt/detekt.yml) | Detekt rules |
+
+## Demo verification
+
+PRs, scheduled and manual runs execute the demo Compose test after storage tests. Both suites run even if one fails. `cd_release.yml` sets `storage-only: true` for ordinary releases. The demo test checks applicationId, the absence of INTERNET permission, account navigation and disabled Firebase initialization. See [offline demo](../app/README.MD#offline-demo).

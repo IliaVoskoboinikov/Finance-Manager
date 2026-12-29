@@ -1,8 +1,10 @@
 # `:feature:design-app:impl`
 
+**English** · [Русский](README.ru.md)
+
 ## Responsibility
 
-Реализация визуальных компонентов и UI-дизайна приложения.
+Implements the app’s design and visual components.
 
 ## Module dependency graph
 

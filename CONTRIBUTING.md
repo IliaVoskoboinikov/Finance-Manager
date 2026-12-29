@@ -1,5 +1,7 @@
 # Contributing to Finance Manager
 
+**English** · [Русский](CONTRIBUTING.ru.md)
+
 Thanks for your interest! Finance Manager is a one-maintainer pet project, so the process is light,
 but every change goes through the same CI gates as the maintainer's own work.
 
@@ -12,8 +14,7 @@ By participating you agree to follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 ## Language
 
-Documentation in [`docs/`](docs/README.md), issues, KDoc and commit messages are in **Russian** —
-that is the project's working language. English issues and pull requests are welcome too.
+Update [English documentation](docs/README.md) and its Russian translation together. Use Russian for issues, KDoc and commit messages. English issues and pull requests are welcome too.
 
 ## From fork to first review
 

@@ -1,8 +1,10 @@
 # `:feature:settings:api`
 
+**English** · [Русский](README.ru.md)
+
 ## Responsibility
 
-Предоставление API для работы с настройками приложения.
+Public API for app settings.
 
 ## Module dependency graph
 

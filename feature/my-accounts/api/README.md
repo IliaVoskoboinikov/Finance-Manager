@@ -1,8 +1,10 @@
 # `:feature:my-accounts:api`
 
+**English** · [Русский](README.ru.md)
+
 ## Responsibility
 
-Предоставление API для просмотра списка счетов пользователя.
+Public API for listing user accounts.
 
 ## Module dependency graph
 

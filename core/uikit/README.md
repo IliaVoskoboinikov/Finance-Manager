@@ -1,24 +1,22 @@
 # `:core:uikit`
 
+**English** · [Русский](README.ru.md)
+
 ## Responsibility
 
-`MoneyCurrencyNotice` показывает валюты до и после изменения и запрашивает подтверждение числа.
+`MoneyCurrencyNotice` shows the original and new currencies and asks the user to confirm the amount.
 
-Слой UI-компонентов общего назначения.
+Shared UI components.
 
 ## Conventions
 
-Компоненты проверяются Compose-правилами detekt (`io.nlopez.compose.rules`, секция
-`Compose:` в `config/detekt/detekt.yml`):
+Detekt checks components with `io.nlopez.compose.rules` under `Compose:` in `config/detekt/detekt.yml`.
 
-- `modifier: Modifier = Modifier` — первый необязательный параметр, применяется к корню
-  компонента один раз; content-слот (`ListItem.content`) — последним параметром.
-- События называются в настоящем времени: `onDateSelect`, `onTimeSelect`, а не `...Selected`.
-- Видимостью диалогов владеет вызывающий: `DeleteDialog` принимает `onDismissRequest`,
-  а не `MutableState<Boolean>`.
-- `@Preview` — `private`.
-- Кнопка действия `TopBar` гасится через `TopBarModel.isActionEnabled`, пока действие
-  выполняется. Это только обратная связь: от повторной записи защищает ViewModel.
+- `modifier: Modifier = Modifier` is the first optional parameter. Apply it once to the root. Put the content slot (`ListItem.content`) last.
+- Name events in the present tense, e.g. `onDateSelect` and `onTimeSelect` instead of `...Selected`.
+- The caller owns dialog visibility. `DeleteDialog` accepts `onDismissRequest` instead of `MutableState<Boolean>`.
+- Keep `@Preview` functions `private`.
+- Disable the `TopBar` action via `TopBarModel.isActionEnabled` while it runs. The button gives feedback and the ViewModel prevents duplicate writes.
 
 ## Module dependency graph
 

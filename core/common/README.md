@@ -1,8 +1,10 @@
 # `:core:common`
 
+**English** · [Русский](README.ru.md)
+
 ## Responsibility
 
-Общие утилиты и расширения, используемые в других core и feature модулях.
+Shared utilities and extensions for core and feature modules.
 
 ## Module dependency graph
 

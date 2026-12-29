@@ -1,17 +1,10 @@
 # Build Logic (Convention Plugins)
 
-Этот модуль **build-logic** содержит набор convention-плагинов Gradle, которые инкапсулируют общую build‑конфигурацию проекта и позволяют:
+**English** · [Русский](README.ru.md)
 
-- централизовать настройки Android / Kotlin / JVM
-- уменьшить дублирование `build.gradle.kts`
-- стандартизировать архитектуру модулей
-- ускорить и упростить масштабирование проекта
+Gradle convention plugins in `build-logic` centralize Android, Kotlin and JVM settings, reduce duplication in `build.gradle.kts`, standardize module architecture and simplify project growth. They use Gradle Version Catalog, Kotlin DSL and convention over configuration.
 
-Модуль реализован с использованием **Gradle Version Catalog**, **Kotlin DSL** и best‑practice подхода *Convention over Configuration*.
-
----
-
-## Структура модуля
+## Module structure
 
 ```
 build-logic/
@@ -30,47 +23,19 @@ build-logic/
 └── build.gradle.kts
 ```
 
----
-
-## Общие утилиты
+## Shared utilities
 
 ### `Const`
-Единая точка для базовых констант проекта:
 
-- `NAMESPACE`
-- `COMPILE_SDK`
-- `MIN_SDK`
-- `JAVA_VERSION`
-- `VERSION_CODE / VERSION_NAME`
-
-Используется всеми Android‑плагинами.
-
----
+All Android plugins use `NAMESPACE`, `COMPILE_SDK`, `MIN_SDK`, `JAVA_VERSION` and `VERSION_CODE / VERSION_NAME`.
 
 ### `Conf`
-Абстракция над Gradle конфигурациями:
 
-- `implementation`
-- `debugImplementation`
-- `testImplementation`
-- `api`
-- `ksp`
-
-Позволяет избежать строковых литералов в плагинах.
-
----
+Use names for `implementation`, `debugImplementation`, `testImplementation`, `api` and `ksp` instead of repeating string literals.
 
 ### Version Catalog helpers
 
-Упрощённый доступ к `libs.versions.toml`:
-
-- `Project.libs`
-- `Project.lib(alias)`
-- `Project.bundle(alias)`
-- `Project.version(alias)`
-- `Project.applyPlugin(alias)`
-
----
+Access `libs.versions.toml` through `Project.libs`, `Project.lib(alias)`, `Project.bundle(alias)`, `Project.version(alias)` and `Project.applyPlugin(alias)`.
 
 ### Namespace generation
 
@@ -78,243 +43,89 @@ build-logic/
 fun generateNamespace(project: Project): String
 ```
 
-Namespace формируется автоматически на основе `project.path`:
+Generate the namespace from `project.path` without setting `namespace` manually in each module.
 
 ```
 :feature:auth → soft.divan.financemanager.feature.auth
 ```
 
-Это избавляет от ручного задания `namespace` в каждом модуле.
-
----
-
-## Android Base Configuration
+## Android base configuration
 
 ### `configureBaseAndroid()`
 
-Общая Android‑конфигурация для **application** и **library** модулей:
-
-- `compileSdk`
-- `minSdk`
-- `namespace`
-- `release` buildType с ProGuard
-- `Java/Kotlin compatibility`
-
-Используется всеми Android convention‑плагинами.
-
----
+All Android convention plugins use this shared configuration for application and library modules. It sets `compileSdk`, `minSdk`, `namespace`, the `release` build type with ProGuard and Java/Kotlin compatibility.
 
 ## Compose dependencies
 
 ### `addDefaultComposeDependencies()`
 
-Подключает базовый набор Compose‑зависимостей:
-
-- Compose BOM
-- `ui-tooling-preview`
-- `material3`
-- `hilt-navigation-compose`
-
-Используется в `app` и `feature:impl` модулях.
-
----
+Adds Compose BOM, `ui-tooling-preview`, `material3` and `hilt-navigation-compose` to `app` and `feature:impl`.
 
 ## Test dependencies
 
 ### `addDefaultUnitTestDependencies()`
 
-Подключает как `testImplementation` общий набор для unit‑тестов
-(бандл `unit-test` из `libs.versions.toml`):
+Adds the `unit-test` bundle from `libs.versions.toml` to `testImplementation`. It includes `junit`, `mockk`, `assertj-core` and `kotlinx-coroutines-test`.
 
-- `junit`
-- `mockk`
-- `assertj-core`
-- `kotlinx-coroutines-test`
+`soft-divan-jvm-library`, `soft-divan-core` and `soft-divan-feature-impl` apply it automatically. Declare module-specific dependencies such as `robolectric` and `androidTestImplementation` in the module.
 
-Применяется автоматически в `soft-divan-jvm-library`, `soft-divan-core` и
-`soft-divan-feature-impl`, поэтому модули больше не дублируют эти зависимости.
-Специфичные для модуля тестовые библиотеки (например `robolectric` или
-`androidTestImplementation`) по‑прежнему указываются в самом модуле.
-
----
-
-## Convention плагины
+## Convention plugins
 
 ### `soft-divan-android-base`
-**Базовый Android плагин**
 
-Применяет:
-
-- `kotlin-android`
-- `ktlint`
-- общие Kotlin compiler options
-- кастомные lint checks (`:lint`)
-
-Используется всеми Android модулями.
-
----
+Applies `kotlin-android`, `ktlint`, shared Kotlin compiler options and custom lint checks (`:lint`) to Android modules.
 
 ### `soft-divan-android-app`
-**Application‑модуль**
 
-Применяет:
-
-- android application
-- compose
-- kotlin-serialization (ключи корневого графа навигации)
-- hilt
-- firebase
-- navgraph (агрегация карты навигации, `configureNavGraph()`)
-- graph plugin
-- build time tracker
-
-Настраивает:
-
-- versionCode / versionName
-- targetSdk
-- Compose
-- стандартные Compose зависимости
-
----
+Applies Android application, Compose, Kotlin serialization for root navigation keys, Hilt, Firebase, navgraph (`configureNavGraph()`), the graph plugin and build time tracker. Configures versionCode, versionName, targetSdk, Compose and default Compose dependencies.
 
 ### `soft-divan-firebase`
-**Firebase для application**
 
-Подключает:
+Adds Firebase BOM and Crashlytics. `AndroidAppFirebaseConventionPlugin` applies Google Services and Crashlytics by default and with `-PofflineDemo=false`. Only the exact value `-PofflineDemo=true` disables both. This skips processing local Firebase configuration. Firebase BOM and Crashlytics remain on the application classpath for shared code.
 
-- Firebase BOM
-- Crashlytics
+Run `./gradlew -p build-logic :convention:test --tests FirebaseConventionFunctionalTest` from the repository root. TestKit checks the plugins with no property and with `false`, `true` and `TRUE`.
 
-Плагин `AndroidAppFirebaseConventionPlugin` применяет плагины Google Services и Crashlytics
-по умолчанию и при `-PofflineDemo=false`. Только точная строка `-PofflineDemo=true` отключает
-оба плагина. Локальный Firebase-конфиг тогда не обрабатывается. Зависимости Firebase BOM
-и Crashlytics остаются в classpath приложения, так как их API нужны общему коду.
-
-Из корня репозитория запусти `./gradlew -p build-logic :convention:test --tests FirebaseConventionFunctionalTest`.
-TestKit проверяет плагины без свойства и при значениях `false`, `true` и `TRUE`.
-
-Конфигурация по buildType:
-
-- `debug` → crashlytics disabled
-- `release` → crashlytics enabled
-
----
+Crashlytics is disabled in `debug` and enabled in `release`.
 
 ### `soft-divan-core`
-**Core / common Android library**
 
-- `android-library`
-- `soft-divan-android-base`
-
-Подключает unit‑test бандл (`addDefaultUnitTestDependencies()`).
-
-Без Compose и DI.
-
----
+Applies `android-library`, `soft-divan-android-base` and the unit-test bundle via `addDefaultUnitTestDependencies()`. Excludes Compose and DI.
 
 ### `soft-divan-feature-api`
-**API слой фичи**
 
-Используется для:
-
-- contracts
-- interfaces
-- public models
-- ключи навигации (`NavKey`)
-
-Применяет плагин `kotlin-serialization` и подключает `kotlinx-serialization-core`:
-ключи экранов помечаются `@Serializable`, по ним Navigation 3 восстанавливает back stack.
-
-Без Compose и реализаций.
-
----
+For contracts, interfaces, public models and navigation keys (`NavKey`). Applies `kotlin-serialization` and adds `kotlinx-serialization-core`. Navigation 3 restores the back stack using `@Serializable` keys. Excludes Compose and implementations.
 
 ### `soft-divan-feature-impl`
-**Реализация фичи**
 
-Применяет:
-
-- android library
-- compose
-- hilt
-- navgraph (`configureNavGraph()`)
-
-Подключает:
-
-- Compose dependencies
-- `ui-tooling` для debug
-- unit‑test бандл (`addDefaultUnitTestDependencies()`)
-
----
+Applies Android library, Compose, Hilt and navgraph (`configureNavGraph()`). Adds Compose dependencies, debug `ui-tooling` and the unit-test bundle via `addDefaultUnitTestDependencies()`.
 
 ### `configureNavGraph()`
-**Карта навигации**
 
-Не отдельный плагин, а утилита (`soft/divan/financemanager/NavGraph.kt`), которую применяют
-`soft-divan-feature-impl` и `soft-divan-android-app`. Подключает
-`com.github.skydoves.navgraph`: KSP-процессор собирает граф экранов модуля из аннотаций
-`@NavDestination` / `@NavEdge` / `@NavPreview`, `:app` агрегирует графы всех фич.
+This utility (`soft/divan/financemanager/NavGraph.kt`) is used by `soft-divan-feature-impl` and `soft-divan-android-app`. It applies `com.github.skydoves.navgraph`. KSP collects each module's screens from `@NavDestination`, `@NavEdge` and `@NavPreview`. `:app` aggregates all graphs.
 
-Фиксирует `renderBackend = LAYOUTLIB` (иначе плагин генерирует Robolectric-тест рендера в
-`testDebugUnitTest`) и снимает `failOnNoDiscoveredTests` в модулях без `src/test` — плагин
-включает `includeAndroidResources`, из-за чего пустая задача тестов перестаёт быть
-`NO-SOURCE`. Подробности — [`docs/nav-graph.md`](../docs/nav-graph.md).
-
----
+It sets `renderBackend = LAYOUTLIB` to prevent generation of a Robolectric rendering test in `testDebugUnitTest`. It disables `failOnNoDiscoveredTests` in modules without `src/test` because `includeAndroidResources` prevents the empty task from being `NO-SOURCE`. See [navigation graph](../docs/nav-graph.md).
 
 ### `soft-divan-hilt`
-**Hilt DI**
 
-Применяет:
-
-- `hilt`
-- `ksp`
-
-Подключает:
-
-- `hilt-android`
-- `hilt-compiler`
-
----
+Applies `hilt` and `ksp` and adds `hilt-android` and `hilt-compiler`.
 
 ### `soft-divan-jvm-library`
-**Чистый JVM / domain модуль**
 
-Применяет:
-
-- `java-library`
-- `kotlin-jvm`
-- `ktlint`
-
-Подключает:
-
-- `kotlinx-coroutines-core`
-- `javax.inject`
-- unit‑test бандл (`addDefaultUnitTestDependencies()`)
-
----
+Applies `java-library`, `kotlin-jvm` and `ktlint` for pure JVM and domain modules. Adds `kotlinx-coroutines-core`, `javax.inject` and the unit-test bundle via `addDefaultUnitTestDependencies()`.
 
 ### `soft-divan-build-time-tracker`
-**Анализ времени сборки**
 
-Настройки:
+Generates CSV reports sorted by duration for tasks taking at least one second in `build/reports/buildTimeTracker`.
 
-- CSV отчёты
-- сортировка по времени
-- min task duration = 1s
-- отчёты в `build/reports/buildTimeTracker`
+## Project integration
 
----
-
-## Подключение в проект
-
-`settings.gradle.kts` основного проекта:
+In the root `settings.gradle.kts`:
 
 ```kotlin
 includeBuild("build-logic")
 ```
 
-Использование в модулях:
+In a module:
 
 ```kotlin
 plugins {
@@ -322,14 +133,7 @@ plugins {
 }
 ```
 
----
+## Building build-logic
 
-## Сборка самого build-logic
-
-- **ktlint** для кода build-logic использует ту же версию CLI, что и основной проект
-  (`libs.versions.ktlintCli`). Без явной версии плагин брал свой дефолт (1.5.0).
-- **Security constraints.** `kotlin-dsl` тянет KGP той версии Kotlin, что встроена в Gradle,
-  поэтому buildscript поднимает её до `libs.versions.kotlin` (GHSA-r937-wjx7-w2jp). Побочный
-  эффект — предупреждение `Unsupported Kotlin plugin version` при конфигурации build-logic.
-  logback из ktlint-cli поднимается bundle'ом `security-constraints-ktlint`.
-  Реестр и условия удаления — [`docs/dependency-vulnerabilities.md`](../docs/dependency-vulnerabilities.md).
+- ktlint uses the same CLI as the main project (`libs.versions.ktlintCli`). Without an explicit version it defaulted to 1.5.0.
+- `kotlin-dsl` brings the KGP bundled with Gradle. The buildscript raises it to `libs.versions.kotlin` (GHSA-r937-wjx7-w2jp). This produces an `Unsupported Kotlin plugin version` warning during configuration. `security-constraints-ktlint` upgrades logback from ktlint-cli. See the [constraint inventory](../docs/dependency-vulnerabilities.md) for removal conditions.

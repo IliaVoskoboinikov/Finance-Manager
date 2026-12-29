@@ -1,8 +1,10 @@
 # `:feature:transactions-today:api`
 
+**English** · [Русский](README.ru.md)
+
 ## Responsibility
 
-Предоставление API для работы с транзакциями за текущий день.
+Public API for today's transactions.
 
 ## Module dependency graph
 

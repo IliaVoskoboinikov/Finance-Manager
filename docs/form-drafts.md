@@ -1,65 +1,71 @@
-# Черновики форм
+# Form drafts
 
-Формы счёта и операции загружаются при показе экрана. Повторная подписка на
-`uiState` получает текущее состояние ViewModel. После системного завершения
-процесса Navigation 3 восстанавливает запись в стеке. Её `SavedStateHandle`
-содержит случайный идентификатор, по которому ViewModel читает ввод из SQLCipher.
+**English** · [Русский](form-drafts.ru.md)
 
-Денежное поле хранится строкой, чтобы сохранить ввод вроде `25.`.
-Выбор счёта сохраняет валюту суммы даже без изменения числа. При переносе операции
-или смене валюты счёта итоговое число сверяется с показанным в форме. Если синхронизация
-изменила его, форма показывает актуальное значение и ждёт повторного сохранения.
-Валюта суммы или баланса хранится отдельно от валюты счёта. Если они различаются,
-форма показывает обе валюты и блокирует сохранение до подтверждения числа в новой
-валюте. Конвертации по курсу нет. В черновиках версии 11 исходная валюта ввода
-неизвестна, поэтому её нужно подтвердить. Если сохранилась только валюта выбранного
-счёта, пользователь выбирает счёт заново. Повторный выбор того же счёта сохраняет его ID.
-Моменты времени хранятся с точностью `Instant`, а изменённые части даты и времени
-при редактировании — отдельно. Форматирование для экрана не участвует в сохранении.
-В черновик операции входят идентификаторы выбранных счёта и категории. При
-восстановлении форма загружает справочники. Если счёт или категория исчезли,
-ввод остаётся доступен, а для подтверждения нужно сделать новый выбор.
-Для редактирования ViewModel заново загружает сохранённую запись и накладывает
-только изменённые пользователем поля. Например, смена имени счёта в черновике
-сохраняет баланс, который успела обновить синхронизация. При подтверждении
-редактирования запись перечитывается внутри той же транзакции.
-Если после объединения изменились счёт, валюта или категория относительно показанной формы,
-сохранение останавливается. Форма заново загружает запись и справочники, сохраняя ввод,
-и ждёт повторного подтверждения пользователем.
-При редактировании валюта явно выбранного счёта берётся из актуального счёта при восстановлении
-и проверяется внутри транзакции перед сохранением. Повторная загрузка формы
-также записывает восстановленные правки в черновик, в том числе после ошибки записи.
-Явно изменённые поля восстановленного черновика сохраняют свою правку, даже если
-синхронизация уже успела привести запись к тому же значению при открытии формы.
+Account and transaction forms load when the screen opens. Each new subscription to
+`uiState` receives the current ViewModel state. After the system kills the process,
+Navigation 3 restores the back stack entry. Its `SavedStateHandle` contains a random
+ID that the ViewModel uses to retrieve the input from SQLCipher.
 
-Если база заперта PIN, запись и очистка ждут разблокировки. При ошибке записи
-экран сообщает о ней и продолжает показывать текущий ввод.
+The form stores monetary input as a string to preserve entries such as `25.`.
+Selecting an account records the amount's currency even if the number stays the same.
+When moving a transaction or changing an account's currency, the form checks the
+amount against the displayed value. If sync changed it, the form shows the updated
+value and waits for the user to save again.
 
-## Когда черновик удаляется
+The form stores the amount or balance currency separately from the account currency.
+If they differ, it shows both currencies and blocks saving until the user confirms
+the number in the new currency. There is no exchange rate conversion. Version 11 drafts
+lack the original input currency, so the user must confirm it. If only the selected
+account's currency survived, the user must select the account again. Selecting the
+same account again saves its ID.
 
-- Подтверждение формы или удаление записи заменяет ввод меткой завершения в той же
-  Room-транзакции. При откате пользователь может повторить попытку с тем же вводом.
-  При восстановлении старого стека метка закрывает уже завершённую форму; повторное
-  подтверждение не выполняет бизнес-операцию. Метка содержит только идентификатор
-  черновика и технические поля и хранится до стирания локальных данных.
-  Пока ViewModel живёт, событие закрытия повторно доступно после пересоздания экрана.
-- При возврате назад из формы Navigation 3 очищает её ViewModel. Хранилище
-  запускает удаление в фоновой корутине, когда база доступна. При завершении
-  процесса до окончания очистки или ошибке SQL черновик может остаться в SQLCipher
-  до стирания локальных данных.
-- Если ОС уже завершила процесс, удаление задачи из списка недавних приложений
-  может оставить строку без записи навигации. Строка остаётся в SQLCipher до
-  стирания локальных данных.
-- Стирание локальных данных удаляет файл базы с черновиками. Хранилище проверяет
-  поколение данных и сохраняет привязку к поколению `DatabaseHolder` при создании.
+The form stores timestamps with `Instant` precision and tracks edited date and time
+components separately. Display formatting has no effect on saved values.
 
-Черновики остаются в локальной таблице `form_drafts`. В очередь синхронизации
-попадают только подтверждённые операции со счётом или транзакцией.
+A transaction draft includes the selected account and category IDs. On restoration,
+the form reloads the available accounts and categories. If either selection has
+disappeared, the input remains available and the user must make a new selection.
 
-## Ключевые файлы
+When editing, the ViewModel reloads the saved record and applies only the fields
+the user changed. For example, renaming an account in a draft preserves a balance
+updated by sync. On confirmation, the form rereads the record in the same transaction.
+If the merged account, currency or category differs from the displayed selection,
+saving stops. The form reloads the record and selection lists, retains the input
+and waits for confirmation again.
+For an explicitly selected account, the form reads its current currency on restoration
+and checks it in the transaction before saving. Reloading the form writes restored
+edits back to the draft, including after a write failure.
+The draft retains explicit edits even when sync has already brought the record
+to the same value by the time the form opens.
 
-| Файл | Роль |
+If a PIN locks the database, writes and cleanup wait for unlock. On a write error,
+the screen reports the failure and continues to display the current input.
+
+## When drafts are removed
+
+- Confirming the form or deleting the record replaces the input with a completion
+  marker in the same Room transaction. After a rollback, the user can retry with the
+  same input. When an old stack is restored, the marker closes the completed form.
+  Confirming again skips the business operation. The marker contains only the draft
+  ID and technical fields and stays until local data is wiped. The close event
+  remains available after screen recreation while the ViewModel is alive.
+- Navigating back clears the form's ViewModel in Navigation 3. The repository
+  launches deletion in a background coroutine when the database is available.
+  If the process ends before cleanup finishes or SQL fails, the draft may remain
+  in SQLCipher until local data is wiped.
+- Removing the task from recents after the OS has killed the process can leave
+  a row without a navigation entry. It stays in SQLCipher until local data is wiped.
+- Wiping local data deletes the database file and its drafts. The repository
+  checks the data generation and binds to the `DatabaseHolder` generation at creation.
+
+Drafts stay in the local `form_drafts` table. Only confirmed account or transaction
+operations enter the sync queue.
+
+## Key files
+
+| File | Role |
 |---|---|
-| `AccountViewModel.kt`, `TransactionViewModel.kt` | Ввод, восстановление и жизненный цикл формы |
-| `FormDraftRepositoryImpl.kt` | Доступ к базе и атомарное завершение формы |
-| `FormDraftMigration.kt` | Переход с версии 10 на 12 с сохранением существующих записей |
+| `AccountViewModel.kt`, `TransactionViewModel.kt` | Input, restoration and form lifecycle |
+| `FormDraftRepositoryImpl.kt` | Database access and atomic form completion |
+| `FormDraftMigration.kt` | Upgrade from version 10 to 12 with existing records preserved |

@@ -1,5 +1,7 @@
 # UI & Jetpack Compose
 
+**English** · [Русский](compose.ru.md)
+
 ## Principles
 *   **Stateless Composables:** Hoist state to the caller. Prefer passing values and lambdas.
 *   **State Hoisting:** ViewModel should hold the `UiState`. Composables consume the state and emit events.

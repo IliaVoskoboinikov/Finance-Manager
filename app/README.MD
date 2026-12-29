@@ -1,43 +1,25 @@
 # `:app`
 
+**English** · [Русский](README.ru.md)
+
 ## Responsibility
 
-Корневой модуль приложения — собирает все модули вместе:
+The application module assembles all other modules.
 
-- `App` (`@HiltAndroidApp`) и `MainActivity` (`@AndroidEntryPoint`) — точки входа.
-- `presenter/navigation/RootNavGraph.kt` и `BottomNavGraph.kt` — корневой навигационный
-  граф: внедряет `FeatureApi` всех фич через Hilt и вызывает их `registerGraph(...)`,
-  так что фичи не ссылаются на экраны друг друга напрямую.
-- `di/` — app-уровневая DI-конфигурация (`AppModule`, сборка графа фич).
-  Необработанные ошибки корутин в `ApplicationScope` попадают в `ErrorLogger`.
-  В release с настроенным Firebase такие ошибки по умолчанию отправляются в Crashlytics
-  как нефатальные события. Отчёт содержит фиксированное описание, типы и стеки цепочки
-  причин без исходных сообщений и подавленных исключений. Без Firebase остаётся только logcat.
-- Тема на старте: окно `Theme.FinanceManager` (DayNight, фон из `values`/`values-night`
-  `colors.xml`), `MainActivity` не рисует контент, пока не прочитан режим темы, передаёт его
-  системе через `UiModeManager.setApplicationNightMode` (API 31+, системный сплэш в нужной
-  теме) и задаёт стиль system bars по теме приложения (`presenter/theme/ThemeModeExt.kt`).
-- Доступ к локальным данным: `App` читает ключи базы до всего остального
-  (`InitializeLocalDataUseCase`), `MainActivity` строит главный экран только при открытых данных
-  (замок уровня PIN, экран потери ключа), ставит `FLAG_SECURE` до первого кадра. Замок заменяет
-  граф, но `presenter/LocalDataHost` хранит его состояние (`rememberSaveableStateHolder`) и
-  ViewModel (`MainGraphViewModel`) до разблокировки; стирание данных, пока граф скрыт (поколение
-  данных `ObserveLocalDataGenerationUseCase` сменилось), сбрасывает сессию графа целиком;
-  `lifecycle/LocalDataAutoLock` закрывает базу уровня PIN через 5 минут в фоне. См.
-  [docs/encryption.md](../docs/encryption.md).
-- Бэкапы: `res/xml/data_extraction_rules.xml` и `backup_rules.xml` исключают все данные из
-  облачного бэкапа и переноса между устройствами.
-- Конфигурация сборки: подпись, manifest-плейсхолдеры Yandex OAuth
-  (`YANDEX_CLIENT_ID` из `local.properties` / CI-секрета, см. `:feature:auth:impl`).
-- `proguard-rules.pro` — keep-правила R8 для release: Gson DTO, ключи Navigation 3 и
-  `-dontwarn` для классов, которых нет в зависимостях (`kotlinx.parcelize` у Yandex ID SDK).
+- `App` (`@HiltAndroidApp`) and `MainActivity` (`@AndroidEntryPoint`) are the entry points.
+- `presenter/navigation/RootNavGraph.kt` and `BottomNavGraph.kt` build the root graph. Hilt injects each `FeatureApi` and the host calls `registerGraph(...)` so features need no direct screen dependencies.
+- `di/` configures app-level DI (`AppModule` and feature graph assembly). Unhandled coroutine errors in `ApplicationScope` reach `ErrorLogger`. Release builds with Firebase send nonfatal events to Crashlytics with a fixed description, types and stacks of the cause chain, omitting raw messages and suppressed exceptions. Without Firebase only logcat receives them.
+- `Theme.FinanceManager` uses DayNight and background colors from `values` and `values-night` in `colors.xml`. `MainActivity` waits for the theme mode, passes it to `UiModeManager.setApplicationNightMode` (API 31+, system splash) and styles system bars via `presenter/theme/ThemeModeExt.kt`.
+- `App` reads database keys first (`InitializeLocalDataUseCase`). `MainActivity` builds the main screen only when data is open and sets `FLAG_SECURE` before the first frame. The PIN lock replaces the graph. `presenter/LocalDataHost` retains state (`rememberSaveableStateHolder`) and ViewModels (`MainGraphViewModel`) until unlock. Wiping data while hidden changes `ObserveLocalDataGenerationUseCase` and resets the graph session. `lifecycle/LocalDataAutoLock` closes a PIN-level database after five minutes in the background. See [encryption](../docs/encryption.md).
+- `res/xml/data_extraction_rules.xml` and `backup_rules.xml` exclude all data from backups and device transfers.
+- The build configures signing and Yandex OAuth placeholders (`YANDEX_CLIENT_ID` from `local.properties` or CI, see `:feature:auth:impl`).
+- `proguard-rules.pro` contains R8 keep rules for Gson DTOs and Navigation 3 keys and `-dontwarn` for missing classes such as `kotlinx.parcelize` in Yandex ID SDK.
 
-`:app` зависит от всех `:core:*`, всех `:feature:*:api`/`:feature:*:impl` и `:sync`.
-Граф модулей проверяется задачей `./gradlew :app:assertModuleGraph`.
+`:app` depends on all `:core:*`, `:feature:*:api` and `:feature:*:impl` modules and `:sync`. Run `./gradlew :app:assertModuleGraph` to check the graph.
 
 ## Module dependency graph
 
-Упрощённая диаграмма.
+A simplified diagram.
 
 ```mermaid
 
@@ -64,7 +46,7 @@ graph TB
     app[app]:::app
     sync[sync]:::library
 
-%% App зависит на Core
+%% App depends on Core
     app --> common
     app --> database
     app --> data
@@ -75,11 +57,11 @@ graph TB
     app --> logging_error
     app --> sync
 
-%% App зависит на Features
+%% App depends on Features
     app --> feature_api
     app --> feature_impl
 
-%% Feature паттерн
+%% Feature pattern
     feature_api --> core_feature_api
     feature_impl --> feature_api
     feature_impl --> data
@@ -87,7 +69,7 @@ graph TB
     feature_impl --> network
     feature_impl --> uikit
 
-%% Core взаимозависимости
+%% Core dependencies
     data --> common
     data --> database
     data --> network
@@ -103,52 +85,51 @@ graph TB
 
 ```
 
-## Публичное офлайн-демо
+## Public offline demo
 
-Пакет `soft.divan.financemanager.demo.public` устанавливается рядом с обычным приложением и
-локальной бетой. У него отдельное хранилище, только USD и нет синхронизации. Политика доступна
-в «Настройки → О программе» и в [тексте для Pages](../.github/pages/demo-privacy.html).
+The `soft.divan.financemanager.demo.public` package installs alongside the regular app
+and the local beta. It has separate storage, supports only USD and disables sync.
+Read the privacy policy in **Settings → About** or in the [Pages source](../.github/pages/demo-privacy.html).
 
 ```sh
 ./gradlew -PofflineDemo=true -PpublicDemo=true -PversionCode=3002 -PversionName=0.3.0-beta.3 :app:assemblePublicDemo
 ```
 
-Получится неподписанный APK. Для ручной сборки с подписью на master нужен GitHub Environment
-`public-demo` с защитой ветки и подтверждением. В нём настрой секреты DEMO_KEYSTORE (файл в base64),
-DEMO_STORE_PASSWORD, DEMO_KEY_ALIAS, DEMO_KEY_PASSWORD и переменную DEMO_CERT_SHA256
-(64 строчных шестнадцатеричных символа). Используй отдельный постоянный ключ. Укажи увеличенный
-код версии. Workflow Public offline demo проверяет APK, запускает Security и Android device tests, затем
-сохраняет подписанный APK и SHA256SUMS в артефактах без публикации.
-Перед выпуском проверь подписанный APK на устройстве, политику и обновление с предыдущего демо.
+This command builds an unsigned APK. For a manually signed build on master, configure
+the `public-demo` GitHub environment with branch protection and required approval.
+Set the secrets DEMO_KEYSTORE (base64-encoded file), DEMO_STORE_PASSWORD, DEMO_KEY_ALIAS
+and DEMO_KEY_PASSWORD, plus the DEMO_CERT_SHA256 variable (64 lowercase hexadecimal digits).
+Use a dedicated persistent key and increase the version code. The Public offline demo
+workflow checks the APK, runs Security and Android device tests, then stores the signed
+APK and SHA256SUMS as artifacts without publishing a release.
+Before release, verify the signed APK on a device, the privacy policy and the upgrade
+from the previous demo.
 
 ## Offline demo
 
-С JDK 21 и SDK 36 запусти `./gradlew -PofflineDemo=true :app:installDebug`.
-Приложение **Finance Manager Demo** (на русском **Finance Manager Демо**) ставится отдельно как `soft.divan.financemanager.demo`.
-В манифесте нет INTERNET и FirebaseInitProvider. Демо не обрабатывает локальный Firebase-конфиг. Сборка с этим флагом отключает release.
-Для установки обычной версии убери флаг. Вводи только вымышленные данные.
+With JDK 21 and SDK 36 run `./gradlew -PofflineDemo=true :app:installDebug`.
+**Finance Manager Demo** (Russian **Finance Manager Демо**) installs separately as `soft.divan.financemanager.demo`.
+The manifest omits INTERNET and FirebaseInitProvider. The demo ignores local Firebase configuration.
+The flag disables release builds. Remove it to install the normal app. Use only fictional data.
 
-Нажми «Открыть демо». На чистой установке проверь счёт Demo · USD с балансом 5 700 $ и 90 операций за 178 дней.
+Select **Open demo**. On a clean install, check the Demo · USD account with a $5,700 balance and 90 transactions over 178 days.
+In Settings open Profile and select **Reset demo**. Android stops the process and clears only the demo package, including settings. Relaunch for fresh data.
+On a clean emulator verify entry and navigation to accounts with `./gradlew -PofflineDemo=true :app:connectedDebugAndroidTest`.
 
-### Локальная бета
+### Local beta
 
 ```sh
 ./gradlew -PofflineDemo=true -PversionCode=3000 -PversionName=0.3.0-beta.1 :app:assembleBeta
 ```
 
-Файл `app/build/outputs/apk/beta/app-beta.apk` собирается с R8 без отладки и подписан локальным
-debug-ключом. Он предназначен для проверки на устройстве. Публичный выпуск отключён.
-Демо игнорирует API_TOKEN и YANDEX_CLIENT_ID даже при наличии локальных настроек.
+The build produces `app/build/outputs/apk/beta/app-beta.apk` with R8, debugging disabled
+and a local debug signature. Use it for device testing. Public release is disabled.
+The demo ignores API_TOKEN and YANDEX_CLIENT_ID even when configured locally.
 
-Debug и beta используют один пакет демо. При совпадении ключей обновление с меньшего кода
-версии сохраняет записи, включая старые счета RUB и EUR. Установка более старого debug поверх
-беты может быть отклонена Android. Обычная версия приложения установлена отдельно.
+Debug and beta share the demo package. With matching signing keys, upgrading from a
+lower version code preserves records, including older RUB and EUR accounts. Android
+may reject an older debug build over beta. The regular app installs separately.
 
-**Ограничение.** Итоги по разным валютам складываются без конвертации. Например, 53 ₽,
-53 $ и 53 € дают неверные 159 ₽. Проверяй итоги только на примерах в одной валюте.
-Если старые записи нужны, перепиши их перед сбросом. Сброс необратим для обеих сборок демо.
-
-В настройках открой профиль и выбери «Сбросить демо». Android завершит процесс и удалит
-данные только демопакета, включая его настройки. Запусти его снова для нового набора записей.
-На чистом эмуляторе проверь вход и переход к счетам через
-`./gradlew -PofflineDemo=true :app:connectedDebugAndroidTest`.
+**Limitation.** Totals add different currencies without conversion. For example, 53 ₽,
+$53 and €53 incorrectly total 159 ₽. Verify totals using a single currency.
+Copy any records you need before resetting. Reset permanently clears both demo builds.

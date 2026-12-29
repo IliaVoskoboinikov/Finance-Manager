@@ -1,8 +1,10 @@
 # `:feature:history:impl`
 
+**English** · [Русский](README.ru.md)
+
 ## Responsibility
 
-Отображение и обработка истории операций пользователя.
+Displays and manages transaction history.
 
 ## Module dependency graph
 

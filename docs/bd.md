@@ -1,25 +1,12 @@
-# Локальная база данных
+# Local database
 
-Локальная база данных используется для хранения финансовых данных пользователя
-в offline-first режиме и служит источником данных для слоя `core:data`.
+**English** · [Русский](bd.ru.md)
 
-База данных хранит:
-
-- счета пользователя
-- категории доходов и расходов
-- транзакции
-- состояние синхронизации с сервером
-- локальные [черновики форм](./form-drafts.md)
-
-Модель данных спроектирована с учетом:
-
-- офлайн-работы
-- последующей синхронизации
-- разделения `localId` и `serverId`
+The local database stores financial data offline and supplies `core:data`. It holds accounts, income and expense categories, transactions, synchronization state and local [form drafts](./form-drafts.md). The model separates `localId` and `serverId` for offline work followed by synchronization.
 
 ---
 
-## Сущности и связи
+## Entities and relationships
 
 ```mermaid
 erDiagram
@@ -61,61 +48,39 @@ erDiagram
     CATEGORY ||--o{ TRANSACTION: "id → categoryId"
 ```
 
-## Решения и почему
+## Decisions and rationale
 
-**Связи логические, а не enforced-FK.** В Room-сущностях намеренно **не**
-используются `@ForeignKey` и `@Index`:
+Room entities deliberately omit `@ForeignKey` and `@Index`. Relationships are logical.
 
-- **offline-first:** транзакция ссылается на счёт по `accountLocalId`, при этом
-  счёт может быть создан офлайн и ещё не иметь `serverId` — жёсткий FK мешал бы
-  промежуточным состояниям;
-- **мягкие удаления:** записи не удаляются сразу, а помечаются
-  `syncStatus = PENDING_DELETE` до подтверждения сервером;
-- **порядок синка** (категории → счета → транзакции) и разрешение конфликтов
-  (last-write-wins) реализованы в коде, а не констрейнтами БД.
+- Offline transactions reference an account through `accountLocalId`. An offline account may still lack `serverId`. Enforced foreign keys would complicate these intermediate states.
+- Soft deletion sets `syncStatus = PENDING_DELETE` until server confirmation.
+- Code handles synchronization order (categories → accounts → transactions) and last-write-wins conflict resolution.
 
-Целостность данных обеспечивают репозитории и sync-менеджеры. Индексы
-(например, `transactions(accountLocalId, transactionDate)` и `transactions(serverId)`)
-имеет смысл добавить как оптимизацию при росте объёма транзакций — с
-обязательным увеличением версии схемы.
+Repositories and sync managers maintain integrity. As transaction volume grows, indexes such as `transactions(accountLocalId, transactionDate)` and `transactions(serverId)` may help. Adding them requires a schema version bump.
 
-## Ограничения
+## Limitations
 
-- **Поддерживаемые версии.** Room 2.8.4, схемы [9–12](../core/database/schemas).
-  Схема 9 получена через KSP из коммита `faeb2cc1` с включённым экспортом.
-  В версии 10 хранится ссылка `accountLocalId`, копия `accountServerId` удалена.
-  Автомиграция 9 → 10 сохраняет счёт, операции и очередь. Для версий до 9
-  и откатов нет пути миграции. При ошибке открытия Room сохраняет файл.
-- **Переход с 10 на 11** добавляет таблицу черновиков и сохраняет существующие данные.
-- **Переход с 11 на 12** добавляет поле `moneyCurrencyId` в `form_drafts`. У старых строк
-  валюта ввода неизвестна, поэтому поле остаётся пустым.
-- **Preview v.0.2.0 использует открытый SQLite версии 4.** Автоматического импорта
-  в SQLCipher нет. До обновления вручную перепиши счета, остатки и историю в безопасное
-  место и сверь суммы. Если записи нужны, отложи обновление. Без набора ключей
-  появится экран восстановления. Повторный запуск не конвертирует файл.
-  Сброс удаляет записи без возможности восстановления.
-- **Справочник категорий засевается кодом.** `SeedDatabaseCallback` кладёт 24 категории из
-  `DefaultCategories` при создании базы. Id совпадают с GUID
-  серверного засева, поэтому синк обновляет те же строки, а операции гостя после входа
-  ссылаются на категории, которые есть на сервере. Раньше справочник шёл ассетом
-  `category_db.db`, но ассет был старше схемы, и деструктивная миграция выбрасывала его: на
-  свежей установке категорий не было вовсе ([FM-128](https://github.com/IliaVoskoboinikov/Finance-Manager/issues/128)).
+- **Supported versions.** Room 2.8.4 supports [schemas 9–12](../core/database/schemas). Schema 9 was exported through KSP from `faeb2cc1`. Version 10 keeps `accountLocalId` and removes the `accountServerId` copy. Automatic migration 9 → 10 preserves accounts, transactions and the queue. Versions before 9 and downgrades lack migration paths. Room preserves the file when opening fails.
+- **Migration 10 → 11** adds the draft table and preserves existing data.
+- **Migration 11 → 12** adds `moneyCurrencyId` to `form_drafts`. The field stays empty for older rows because the original input currency is unknown.
+- **Preview v.0.2.0 uses unencrypted SQLite schema 4.** There is no automatic SQLCipher import. Before upgrading, manually record accounts, balances and history in a safe place and verify totals. If those records are needed, postpone the upgrade. A missing keyset opens recovery. Restarting cannot convert the file. Reset permanently deletes the records.
+- **Category seeding.** `SeedDatabaseCallback` inserts 24 `DefaultCategories` at creation. Their IDs match server GUIDs, allowing sync to update existing rows and guest transactions to reference known categories after sign-in. Previously `category_db.db` was an asset older than the schema. Destructive migration discarded it, leaving fresh installations without categories ([FM-128](https://github.com/IliaVoskoboinikov/Finance-Manager/issues/128)).
 
-## Связанные задачи
+## Related tasks
 
-| Задача | О чём |
-| :--- | :--- |
-| [FM-107](https://github.com/IliaVoskoboinikov/Finance-Manager/issues/107) | настоящие миграции Room и `MigrationTestHelper` вместо деструктивной миграции |
-| [FM-199](https://github.com/IliaVoskoboinikov/Finance-Manager/issues/199) | заморозка схемы v1: все изменения схемы до релиза |
-| [FM-106](https://github.com/IliaVoskoboinikov/Finance-Manager/issues/106) | индексы для `transactions` |
+| Task | Scope |
+|---|---|
+| [FM-107](https://github.com/IliaVoskoboinikov/Finance-Manager/issues/107) | Room migrations and `MigrationTestHelper` instead of destructive migration |
+| [FM-199](https://github.com/IliaVoskoboinikov/Finance-Manager/issues/199) | Freeze v1 schema before release |
+| [FM-106](https://github.com/IliaVoskoboinikov/Finance-Manager/issues/106) | Indexes for `transactions` |
 
-## Ключевые файлы
+## Key files
 
-| Файл | Роль |
-| :--- | :--- |
-| `core/database/.../db/FinanceManagerDatabase.kt` | `@Database`: сущности, версия схемы |
-| `core/database/.../entity/*Entity.kt` | Room-сущности: счёт, категория, транзакция, валюта |
-| `core/database/.../holder/SqlCipherDatabaseFactory.kt` | открытие зашифрованной базы (SQLCipher) |
-| `core/database/.../db/DatabaseDefaults.kt` | общая настройка сборщика: засев при создании |
-| `core/database/.../seed/DefaultCategories.kt` | справочник категорий с серверными GUID |
-| `core/database/.../seed/SeedDatabaseCallback.kt` | засев при создании |
+| File | Role |
+|---|---|
+| `core/database/.../db/FinanceManagerDatabase.kt` | `@Database` entities and schema version |
+| `core/database/.../entity/*Entity.kt` | Room entities for account, category, transaction and currency |
+| `core/database/.../holder/SqlCipherDatabaseFactory.kt` | Open encrypted SQLCipher database |
+| `core/database/.../db/DatabaseDefaults.kt` | Shared builder settings and seeding |
+| `core/database/.../seed/DefaultCategories.kt` | Categories with server GUIDs |
+| `core/database/.../seed/SeedDatabaseCallback.kt` | Seeding on creation |

@@ -1,54 +1,39 @@
 # `:core:notifications`
 
+**English** · [Русский](README.ru.md)
+
 ## Responsibility
 
-Пользовательские уведомления приложения: показ локальных уведомлений, напоминание о
-неактивности и приём push-сообщений Firebase Cloud Messaging.
+User notifications, including local notifications, inactivity reminders and Firebase Cloud Messaging.
 
-Не путать с `SyncNotifications` из `:sync` — там служебное foreground-уведомление
-синхронизации со своим каналом. Здесь канал `finance_manager_general` и всё, что видит
-пользователь по смыслу «сообщение от приложения».
+This module uses `finance_manager_general` for user-facing messages. `SyncNotifications` in `:sync` has its own channel for the sync foreground notification.
 
-## Устройство
+## Components
 
-| Компонент | Роль |
+| Component | Role |
 |---|---|
-| `NotificationHelper` | Показ уведомления. Сам создаёт канал и молча пропускает показ без разрешения. |
-| `NotificationMessage` / `NotificationIds` | Модель уведомления и реестр id. |
-| `InactivityReminderScheduler` | Взвод напоминания «вы давно не заходили». |
-| `InactivityWorker` | `@HiltWorker`, показывающий это напоминание. |
-| `FinanceFcmService` | Приём пушей. |
-| `PushSubscriptionManager` | Подписка на topic рассылок. |
+| `NotificationHelper` | Creates the channel and displays notifications. Silently skips display without permission. |
+| `NotificationMessage` / `NotificationIds` | Notification model and ID registry. |
+| `InactivityReminderScheduler` | Schedules an inactivity reminder. |
+| `InactivityWorker` | `@HiltWorker` that displays the reminder. |
+| `FinanceFcmService` | Receives push messages. |
+| `PushSubscriptionManager` | Subscribes to a broadcast topic. |
 
-### Напоминание о неактивности
+### Inactivity reminder
 
-Отсчёт идёт от **последнего выхода приложения на передний план**: `MainActivity`
-подписан на `ProcessLifecycleOwner` и на `ON_START` дёргает
-`InactivityReminderScheduler.onUserActive()`, который перевзводит одноразовую
-отложенную задачу (`ExistingWorkPolicy.REPLACE`, задержка `INACTIVITY_THRESHOLD_DAYS`).
+The countdown starts when the app last entered the foreground. `MainActivity` observes `ProcessLifecycleOwner` and calls `InactivityReminderScheduler.onUserActive()` on `ON_START`. This replaces the delayed one-time work (`ExistingWorkPolicy.REPLACE`, `INACTIVITY_THRESHOLD_DAYS`).
 
 ### Push
 
-`FinanceFcmService` читает и `notification`, и `data` payload: для notification-сообщений
-система вызывает `onMessageReceived` только когда приложение на переднем плане, для
-data-сообщений — всегда. Id уведомления выводится из `messageId`, чтобы разные пуши не
-затирали друг друга в шторке.
+`FinanceFcmService` reads `notification` and `data` payloads. The system calls `onMessageReceived` for notification messages only in the foreground and for data messages in all states. Notification IDs derive from `messageId` to prevent separate messages replacing each other.
 
-**Модель адресации — широковещательная.** Устройство подписывается на topic `all`
-(`PushSubscriptionManager`), чтобы рассылку «всем пользователям» мог слать бэкенд одним
-запросом FCM HTTP v1 на `/topics/all`, не храня базу токенов. Firebase Console шлёт всем
-и без topic — она адресует по app ID. В сборке без `google-services.json` `FirebaseApp` не
-поднят, и подписка пропускается: пушей нет, но приложение запускается.
+The device subscribes to `all` through `PushSubscriptionManager`. The backend can broadcast with a single FCM HTTP v1 request to `/topics/all` without storing tokens. Firebase Console can broadcast by app ID without a topic. Without `google-services.json`, `FirebaseApp` is unavailable and subscription is skipped. The app still starts without push.
 
-Адресная доставка на конкретное устройство (по device-token) — отдельный сценарий, он
-намеренно не реализован: у бэкенда нет ручки регистрации токена. Как он будет устроен на
-обеих сторонах — в [`docs/notifications.md`](../../docs/notifications.md), работа ведётся
-эпиком [FM-58](https://github.com/IliaVoskoboinikov/Finance-Manager/issues/58).
+Device-specific delivery requires a token registration endpoint, which the backend lacks. See [notifications](../../docs/notifications.md) and [FM-58](https://github.com/IliaVoskoboinikov/Finance-Manager/issues/58).
 
-### Разрешение
+### Permission
 
-`POST_NOTIFICATIONS` объявлено в манифесте модуля, запрашивается в `MainActivity` на
-Android 13+. Отказ — штатный сценарий: `NotificationHelper` тихо пропускает показ.
+The module manifest declares `POST_NOTIFICATIONS`. `MainActivity` requests permission on Android 13+. `NotificationHelper` silently skips display on denial.
 
 ## Module dependency graph
 
