@@ -1,5 +1,7 @@
 package soft.divan.financemanager.feature.account.impl.precenter.viewModel
 
+import soft.divan.financemanager.core.domain.model.DemoMode
+import soft.divan.financemanager.core.domain.model.DemoConfig
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.assisted.Assisted
@@ -48,7 +50,8 @@ class AccountViewModel @AssistedInject constructor(
     private val hasAccountTransactionsUseCase: HasAccountTransactionsUseCase,
     private val hapticsManager: HapticsManager,
     private val clock: Clock,
-    @Assisted private val accountId: String?
+    @Assisted private val accountId: String?,
+    private val demoConfig: DemoConfig? = null
 ) : ViewModel() {
 
     /** Создаёт [AccountViewModel] с аргументом навигации из `AccountKey`. */
@@ -93,7 +96,8 @@ class AccountViewModel @AssistedInject constructor(
             AccountUiState.Success(
                 account = currentAccount,
                 mode = mode,
-                hasTransactions = hasTransactions
+                hasTransactions = hasTransactions,
+                currencyEditable = demoConfig?.mode != DemoMode.Public
             )
         }
     }
@@ -113,7 +117,11 @@ class AccountViewModel @AssistedInject constructor(
             id = UUID.randomUUID().toString(),
             name = "",
             balance = "0",
-            currencyId = CurrencySymbol.RUB.id,
+            currencyId = if (demoConfig?.mode == DemoMode.Public) {
+                CurrencySymbol.USD.id
+            } else {
+                CurrencySymbol.RUB.id
+            },
             createdAt = now,
             updatedAt = now
         )
@@ -156,6 +164,7 @@ class AccountViewModel @AssistedInject constructor(
     }
 
     fun updateCurrency(currencyId: String) {
+        if (demoConfig?.mode == DemoMode.Public) return
         account = account?.copy(currencyId = currencyId)
         publishSuccess()
     }

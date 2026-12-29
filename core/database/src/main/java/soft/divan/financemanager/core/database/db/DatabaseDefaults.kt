@@ -35,5 +35,9 @@ internal fun DatabaseBuilder.withDemoIfEligible(
     packageName: String,
     clock: Clock
 ): DatabaseBuilder = apply {
-    if (packageName == "soft.divan.financemanager.demo") addCallback(DemoSeed(clock))
+    if (packageName == "soft.divan.financemanager.demo" ||
+        packageName == "soft.divan.financemanager.demo.public"
+    ) {
+        addCallback(DemoSeed(clock))
+    }
 }

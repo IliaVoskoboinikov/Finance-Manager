@@ -15,7 +15,8 @@ sealed interface AccountUiState {
          * счёт с операциями будет заархивирован, пустой — удалён физически. В режиме создания
          * не используется.
          */
-        val hasTransactions: Boolean = false
+        val hasTransactions: Boolean = false,
+        val currencyEditable: Boolean = true
     ) : AccountUiState
 
     data class Error(@field:StringRes val message: Int) : AccountUiState

@@ -1,5 +1,6 @@
 package soft.divan.financemanager.presenter
 
+import soft.divan.financemanager.core.domain.model.DemoMode
 import android.Manifest
 import android.app.UiModeManager
 import android.content.pm.PackageManager
@@ -184,7 +185,7 @@ class MainActivity : AppCompatActivity() {
         applySecureScreen()
 
         observePinSetState()
-        if (packageName != "soft.divan.financemanager.demo") {
+        if (!DemoMode.fromPackage(packageName).isOffline) {
             requestNotificationPermissionIfNeeded()
             pushSubscriptionManager.subscribeToBroadcasts()
         }

@@ -1,5 +1,7 @@
 package soft.divan.financemanager.feature.account.impl.precenter.viewModel
 
+import soft.divan.financemanager.core.domain.model.DemoMode
+import soft.divan.financemanager.core.domain.model.DemoConfig
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockk
@@ -79,7 +81,7 @@ class AccountViewModelTest {
         Dispatchers.resetMain()
     }
 
-    private fun createModeViewModel() = AccountViewModel(
+    private fun createModeViewModel(demo: DemoConfig? = null) = AccountViewModel(
         createAccountUseCase = createAccountUseCase,
         updateAccountUseCase = updateAccountUseCase,
         getAccountByIdUseCase = getAccountByIdUseCase,
@@ -87,7 +89,8 @@ class AccountViewModelTest {
         hasAccountTransactionsUseCase = hasAccountTransactionsUseCase,
         hapticsManager = hapticsManager,
         clock = clock,
-        accountId = null
+        accountId = null,
+        demoConfig = demo
     )
 
     private fun editModeViewModel(id: String = "local-1") = AccountViewModel(
@@ -107,6 +110,17 @@ class AccountViewModelTest {
 
     private fun successState(vm: AccountViewModel) =
         vm.uiState.value as AccountUiState.Success
+
+    @Test
+    fun `public demo fixes account currency to USD`() = runTest {
+        val demo = DemoConfig(DemoMode.Public)
+        val vm = createModeViewModel(demo)
+        val job = subscribe(vm)
+        vm.updateCurrency(CurrencySymbol.RUB.id)
+        assertThat(successState(vm).account.currencyId).isEqualTo(CurrencySymbol.USD.id)
+        assertThat(successState(vm).currencyEditable).isFalse()
+        job.cancel()
+    }
 
     /* ---------- create mode ---------- */
 

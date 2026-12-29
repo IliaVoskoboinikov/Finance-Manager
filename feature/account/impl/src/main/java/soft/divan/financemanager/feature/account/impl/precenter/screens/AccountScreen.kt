@@ -210,7 +210,7 @@ fun CreateAccountForm(
         Balance(uiState.account.balance, actions.onUpdateBalance)
         FMDriver()
         Currency(
-            currency = CurrencySymbol.fromId(uiState.account.currencyId),
+            state = uiState,
             isSheetOpen = isCurrencySheetOpen,
             onSheetOpenChange = { isCurrencySheetOpen = it },
             sheetState = currencySheetState,
@@ -332,27 +332,31 @@ private fun Name(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun Currency(
-    currency: String,
+    state: AccountUiState.Success,
     isSheetOpen: Boolean,
     onSheetOpenChange: (Boolean) -> Unit,
     sheetState: SheetState,
     updateCurrency: (String) -> Unit
 ) {
-    ChoiceCurrency(isSheetOpen, { onSheetOpenChange(false) }, sheetState, updateCurrency)
+    val editable = state.currencyEditable
+    val currency = CurrencySymbol.fromId(state.account.currencyId)
+    if (editable) ChoiceCurrency(isSheetOpen, { onSheetOpenChange(false) }, sheetState, updateCurrency)
 
     ListItem(
         modifier = Modifier
             .height(56.dp)
-            .clickable { onSheetOpenChange(true) },
+            .then(if (editable) Modifier.clickable { onSheetOpenChange(true) } else Modifier),
         content = { ContentTextListItem(stringResource(R.string.currency)) },
         trail = {
             ContentTextListItem(currency)
-            Spacer(modifier = Modifier.width(16.dp))
-            Icon(
-                imageVector = Icons.Filled.Arrow,
-                contentDescription = "AccountCurrency",
-                tint = colorScheme.onSurfaceVariant
-            )
+            if (editable) {
+                Spacer(modifier = Modifier.width(16.dp))
+                Icon(
+                    imageVector = Icons.Filled.Arrow,
+                    contentDescription = "AccountCurrency",
+                    tint = colorScheme.onSurfaceVariant
+                )
+            }
         },
         containerColor = colorScheme.secondaryContainer
     )

@@ -86,7 +86,9 @@ jobs:
           github-token: ${{ github.token }}
       - name: Assemble site
         if: steps.run.outputs.id
-        run: cp .github/pages/index.html site/index.html
+        run: |
+          cp .github/pages/index.html site/index.html
+          cp .github/pages/demo-privacy.html site/demo-privacy.html
       - name: Upload Pages artifact
         if: steps.run.outputs.id
         uses: actions/upload-pages-artifact@v4

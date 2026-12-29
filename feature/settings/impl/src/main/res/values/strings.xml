@@ -11,4 +11,5 @@
     <string name="program_notes">About the program</string>
     <string name="primary_color">Application color</string>
     <string name="about_the_program">About the program</string>
+    <string name="demo_privacy">Privacy · Finance Manager Demo\n\nUse fictional data only. Accounts, transactions, categories and settings stay on this device. The demo has no internet permission, server account, cloud sync or automatic backup. Records remain until you delete them, reset the demo or uninstall it. Reset in Settings → Profile deletes all demo data and restores samples on the next launch. Reports you send to GitHub are separate and may be public. Do not include personal data or PINs.</string>
 </resources>

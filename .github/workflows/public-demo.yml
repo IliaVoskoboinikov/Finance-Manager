@@ -1,0 +1,96 @@
+name: Public offline demo
+
+on:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      versionCode:
+        description: Код версии выше предыдущего публичного демо
+        required: true
+        type: string
+      versionName:
+        description: Версия демо
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/init-gradle
+      - name: Build and verify offline APK
+        env:
+          CODE: ${{ inputs.versionCode || '3002' }}
+          VERSION: ${{ inputs.versionName || '0.3.0-beta.3' }}
+        run: |
+          set -euo pipefail
+          [[ "$CODE" =~ ^[1-9][0-9]{0,8}$ ]]
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.-]+)?$ ]]
+          ./gradlew -PofflineDemo=true -PpublicDemo=true -PversionCode="$CODE" -PversionName="$VERSION" \
+            :app:assemblePublicDemo :app:lintPublicDemo --no-configuration-cache
+          apk=app/build/outputs/apk/publicDemo/app-publicDemo-unsigned.apk
+          "$ANDROID_HOME/build-tools/36.0.0/zipalign" -c -P 16 4 "$apk"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" manifest print "$apk" > manifest.xml
+          python3 .github/scripts/check_demo_apk.py manifest.xml "$CODE" "$VERSION"
+      - uses: actions/upload-artifact@v7
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master'
+        with:
+          name: unsigned-demo
+          path: app/build/outputs/apk/publicDemo/app-publicDemo-unsigned.apk
+          if-no-files-found: error
+
+  security:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master'
+    permissions:
+      contents: read
+      pull-requests: write
+    uses: ./.github/workflows/security.yml
+
+  devices:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master'
+    uses: ./.github/workflows/device-tests.yml
+
+  sign:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master'
+    needs: [build, security, devices]
+    runs-on: ubuntu-latest
+    environment: public-demo
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: unsigned-demo
+      - name: Sign and verify APK
+        env:
+          DEMO_KEYSTORE: ${{ secrets.DEMO_KEYSTORE }}
+          DEMO_STORE_PASSWORD: ${{ secrets.DEMO_STORE_PASSWORD }}
+          DEMO_KEY_ALIAS: ${{ secrets.DEMO_KEY_ALIAS }}
+          DEMO_KEY_PASSWORD: ${{ secrets.DEMO_KEY_PASSWORD }}
+          DEMO_CERT_SHA256: ${{ vars.DEMO_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          key="$RUNNER_TEMP/demo.jks"
+          trap 'rm -f "$key"' EXIT
+          [[ "$DEMO_CERT_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          printf '%s' "$DEMO_KEYSTORE" | base64 -d > "$key"
+          signer="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          "$signer" sign --ks "$key" --ks-key-alias "$DEMO_KEY_ALIAS" \
+            --ks-pass env:DEMO_STORE_PASSWORD --key-pass env:DEMO_KEY_PASSWORD \
+            --out Finance-Manager-Demo.apk app-publicDemo-unsigned.apk
+          "$signer" verify --print-certs Finance-Manager-Demo.apk > cert.txt
+          "$ANDROID_HOME/build-tools/36.0.0/zipalign" -c -P 16 4 Finance-Manager-Demo.apk
+          grep -Fx "Signer #1 certificate SHA-256 digest: $DEMO_CERT_SHA256" cert.txt
+          sha256sum Finance-Manager-Demo.apk > SHA256SUMS
+      - uses: actions/upload-artifact@v7
+        with:
+          name: signed-demo
+          path: |
+            Finance-Manager-Demo.apk
+            SHA256SUMS
+          if-no-files-found: error

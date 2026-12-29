@@ -1,5 +1,6 @@
 package soft.divan.financemanager.core.data.repository
 
+import soft.divan.financemanager.core.domain.model.DemoConfig
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import soft.divan.financemanager.core.data.mapper.toDomain
@@ -25,12 +26,15 @@ class CategoryRepositoryImpl @Inject constructor(
     private val syncManager: CategorySyncManager,
     private val appCoroutineContext: AppCoroutineContext,
     private val dataGuard: DataGenerationGuard,
-    private val errorLogger: ErrorLogger
+    private val errorLogger: ErrorLogger,
+    private val demoConfig: DemoConfig? = null
 ) : CategoryRepository {
 
     override fun getAll(): Flow<DomainResult<List<Category>>> {
-        appCoroutineContext.launch {
-            syncManager.pullServerData()
+        if (demoConfig?.mode?.isOffline != true) {
+            appCoroutineContext.launch {
+                syncManager.pullServerData()
+            }
         }
         return safeDbFlow(errorLogger) {
             localDataSource.getAll().map { list -> list.map { it.toDomain() } }
@@ -43,13 +47,15 @@ class CategoryRepositoryImpl @Inject constructor(
      * пишется.
      */
     override fun getByType(isIncome: Boolean): Flow<DomainResult<List<Category>>> {
-        appCoroutineContext.launch {
-            dataGuard.bindToCurrentData {
-                safeApiCall(errorLogger) {
-                    remoteDataSource.getByType(isIncome)
-                }.onSuccess { categoryDtos ->
-                    safeDbCall(errorLogger) {
-                        localDataSource.insert(categoryDtos.map { it.toEntity() })
+        if (demoConfig?.mode?.isOffline != true) {
+            appCoroutineContext.launch {
+                dataGuard.bindToCurrentData {
+                    safeApiCall(errorLogger) {
+                        remoteDataSource.getByType(isIncome)
+                    }.onSuccess { categoryDtos ->
+                        safeDbCall(errorLogger) {
+                            localDataSource.insert(categoryDtos.map { it.toEntity() })
+                        }
                     }
                 }
             }

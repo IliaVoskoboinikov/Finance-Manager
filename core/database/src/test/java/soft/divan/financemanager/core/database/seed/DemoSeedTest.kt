@@ -31,7 +31,8 @@ class DemoSeedTest {
     @Test
     fun `only the isolated demo package receives samples and nothing is queued`() {
         val base = "soft.divan.financemanager"
-        listOf(base, "$base.debug", "$base.demo.debug", "$base.demo").forEach { name ->
+        val packages = listOf(base, "$base.debug", "$base.demo.debug", "$base.demo", "$base.demo.public")
+        packages.forEach { name ->
             val room = open(name)
             try {
                 val db = room.openHelper.writableDatabase
@@ -39,7 +40,7 @@ class DemoSeedTest {
                     it.moveToFirst()
                     it.getInt(0)
                 }
-                val demo = name == "$base.demo"
+                val demo = name == "$base.demo" || name == "$base.demo.public"
                 assertThat(count("account")).isEqualTo(if (demo) 1 else 0)
                 assertThat(count("currency")).isEqualTo(if (demo) 1 else 0)
                 assertThat(count("transactions")).isEqualTo(if (demo) 90 else 0)

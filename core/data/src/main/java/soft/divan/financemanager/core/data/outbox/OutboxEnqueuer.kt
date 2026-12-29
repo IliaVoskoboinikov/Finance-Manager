@@ -1,5 +1,7 @@
 package soft.divan.financemanager.core.data.outbox
 
+import soft.divan.financemanager.core.domain.model.DemoMode
+import soft.divan.financemanager.core.domain.model.DemoConfig
 import com.google.gson.Gson
 import soft.divan.financemanager.core.data.source.OutboxLocalDataSource
 import soft.divan.financemanager.core.data.util.coroutine.AppCoroutineContext
@@ -35,11 +37,13 @@ class OutboxEnqueuer @Inject constructor(
     private val gson: Gson,
     private val clock: Clock,
     private val appCoroutineContext: AppCoroutineContext,
-    private val processor: Provider<OutboxProcessor>
+    private val processor: Provider<OutboxProcessor>,
+    private val demoConfig: DemoConfig? = null
 ) {
 
     /**
-     * Записывает операцию в очередь и возвращает её `sequenceNo` (он же порядок отправки).
+     * В офлайн-демо пропускает запись и возвращает 0.
+     * В обычной сборке возвращает `sequenceNo` (он же порядок отправки).
      *
      * @param entityType тип доменной сущности — определяет эндпоинт.
      * @param entityLocalId клиентский `localId` — адрес доменной строки.
@@ -63,6 +67,7 @@ class OutboxEnqueuer @Inject constructor(
         body: Any? = null,
         formerDependencyKey: String? = null
     ): Long {
+        if (demoConfig?.mode?.isOffline == true) return 0L
         val now = clock.millis()
 
         // Разбор очереди планируется здесь, а не в вызывающем коде: так «положили операцию» и

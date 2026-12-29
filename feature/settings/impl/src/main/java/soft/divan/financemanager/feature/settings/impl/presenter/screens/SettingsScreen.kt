@@ -14,6 +14,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.booleanResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
@@ -74,8 +75,9 @@ fun SettingsScreen(
     actions: SettingsActions,
     modifier: Modifier = Modifier
 ) {
-    val settingsItems = remember(actions) {
-        provideSettings(actions)
+    val demo = booleanResource(R.bool.offline_demo)
+    val settingsItems = remember(actions, demo) {
+        provideSettings(actions, demo)
     }
 
     Scaffold(
@@ -116,15 +118,20 @@ private fun SettingsItem(model: SettingsModel) {
 }
 
 private fun provideSettings(
-    navigation: SettingsActions
+    navigation: SettingsActions,
+    demo: Boolean
 ): List<SettingsModel> {
-    return listOf(
+    return listOfNotNull(
         SettingsModel(R.string.profile) { navigation.onNavigateToProfile() },
         SettingsModel(R.string.design) { navigation.onNavigateToDesignApp() },
         SettingsModel(R.string.sounds) { navigation.onNavigateToSounds() },
         SettingsModel(R.string.haptics) { navigation.onNavigateToHaptic() },
         SettingsModel(R.string.passcode) { navigation.onNavigateToSecurity() },
-        SettingsModel(R.string.synchronization) { navigation.onNavigateToSynchronization() },
+        if (demo) {
+            null
+        } else {
+            SettingsModel(R.string.synchronization) { navigation.onNavigateToSynchronization() }
+        },
         SettingsModel(R.string.language) { navigation.onNavigateToLanguages() },
         SettingsModel(R.string.program_notes) { navigation.onNavigateToAboutTheProgram() }
     )
