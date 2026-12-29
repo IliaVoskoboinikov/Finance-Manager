@@ -34,14 +34,14 @@
 ## Скриншоты
 
 <p align="center">
-  <img src="docs/screens/expenses.jpeg" width="30%" alt="Расходы за сегодня">
-  <img src="docs/screens/income.jpeg" width="30%" alt="Доходы">
-  <img src="docs/screens/accounts.jpeg" width="30%" alt="Мои счета">
+  <img src="docs/screens/ru/expenses.png" width="30%" alt="История расходов">
+  <img src="docs/screens/ru/income.png" width="30%" alt="История доходов">
+  <img src="docs/screens/ru/accounts.png" width="30%" alt="Мои счета">
 </p>
 <p align="center">
-  <img src="docs/screens/analytics.jpeg" width="30%" alt="Аналитика">
-  <img src="docs/screens/category.jpeg" width="30%" alt="Категории">
-  <img src="docs/screens/settings.jpeg" width="30%" alt="Настройки">
+  <img src="docs/screens/ru/analytics.png" width="30%" alt="Аналитика">
+  <img src="docs/screens/ru/category.png" width="30%" alt="Категории">
+  <img src="docs/screens/ru/settings.png" width="30%" alt="Настройки">
 </p>
 
 Все экраны и все `@Preview` приложения CI рендерит в
