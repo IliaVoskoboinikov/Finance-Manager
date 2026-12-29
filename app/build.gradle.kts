@@ -23,6 +23,8 @@ fun Project.getSecret(name: String): String {
 }
 
 val offlineDemo = providers.gradleProperty("offlineDemo").orNull == "true"
+val publicDemo = providers.gradleProperty("publicDemo").orNull == "true"
+require(!publicDemo || offlineDemo) { "publicDemo requires offlineDemo" }
 
 // client_id приложения в Яндекс OAuth. Задаётся только через local.properties / CI-секрет
 // YANDEX_CLIENT_ID (в репозиторий не коммитится — как API_TOKEN). Значение публично по
@@ -64,6 +66,17 @@ android {
             applicationIdSuffix = ".demo"
             isDebuggable = false
             manifestPlaceholders["crashlyticsCollectionEnabled"] = "false"
+        }
+        if (publicDemo) {
+            buildTypes.create("publicDemo") {
+                initWith(buildTypes.getByName("beta"))
+                signingConfig = null
+                applicationIdSuffix = ".demo.public"
+            }
+            sourceSets.getByName("publicDemo") {
+                manifest.srcFile("src/demo/AndroidManifest.xml")
+                res.srcDir("src/demo/res")
+            }
         }
         sourceSets.getByName("beta") {
             manifest.srcFile("src/demo/AndroidManifest.xml")

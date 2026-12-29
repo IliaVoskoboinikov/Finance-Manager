@@ -59,6 +59,6 @@ graph TB
 
 ## Sample data
 
-Only `soft.divan.financemanager.demo` registers the additional Room callback `DemoSeed`. On database creation it adds one USD account and 90 transactions over 178 days. It uses the 24 default categories. The balance derives from transactions. The outbox stays empty.
+Both `soft.divan.financemanager.demo` and `soft.divan.financemanager.demo.public` register the Room callback `DemoSeed`. On database creation it adds one USD account and 90 transactions over 178 days. It uses the 24 default categories. The balance derives from transactions. The outbox stays empty. The public demo uses a separate database with the same USD sample data.
 
 Check isolation with `./gradlew :core:database:testDebugUnitTest --tests "*DemoSeedTest"`.

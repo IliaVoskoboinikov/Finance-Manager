@@ -35,4 +35,4 @@ This module supplies empty placeholders in `build.gradle.kts`. The navigation gr
 
 ## Demo
 
-The [isolated build](../../../app/README.MD#offline-demo) supports guest access only. The first demo screen describes a fresh database with one USD account. App updates preserve existing accounts and transactions. The profile offers a reset of the separate demo package. Repeat requests are blocked until completion. Retry if Android refuses the reset.
+Both [demo packages](../../../app/README.MD#offline-demo) support guest access only. Each reset clears only the current package’s data. The first demo screen describes a fresh database with one USD account. App updates preserve existing accounts and transactions. The profile offers a reset of the separate demo package. Repeat requests are blocked until completion. Retry if Android refuses the reset.

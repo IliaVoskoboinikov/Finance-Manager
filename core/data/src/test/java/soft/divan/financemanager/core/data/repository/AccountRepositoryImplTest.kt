@@ -1,6 +1,10 @@
 package soft.divan.financemanager.core.data.repository
 
+import soft.divan.financemanager.core.domain.model.DemoMode
+import soft.divan.financemanager.core.domain.model.DemoConfig
+import soft.divan.financemanager.core.domain.model.CurrencySymbol
 import io.mockk.coEvery
+import soft.divan.financemanager.core.data.mapper.toDomain
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
@@ -71,7 +75,9 @@ class AccountRepositoryImplTest {
         }
     }
 
-    private val repository = AccountRepositoryImpl(
+    private val repository = repository()
+
+    private fun repository(demo: DemoConfig? = null) = AccountRepositoryImpl(
         remoteDataSource = remoteDataSource,
         localDataSource = localDataSource,
         transactionLocalDataSource = transactionLocalDataSource,
@@ -80,8 +86,35 @@ class AccountRepositoryImplTest {
         outboxEnqueuer = outboxEnqueuer,
         outboxLocalDataSource = outboxLocalDataSource,
         appCoroutineContext = appCoroutineContext,
-        errorLogger = errorLogger
+        errorLogger = errorLogger,
+        demoConfig = demo
     )
+
+    @Test
+    fun `public demo rejects foreign currency on create and update`() = runTest {
+        val demo = DemoConfig(DemoMode.Public)
+        val repo = repository(demo)
+        val foreign = account().copy(currencyId = CurrencySymbol.RUB.id)
+        coEvery { localDataSource.getByLocalId(foreign.id) } returns entity()
+        val denied = DomainResult.Failure(DomainError.OperationNotAllowed)
+        assertThat(repo.create(foreign)).isEqualTo(denied)
+        assertThat(repo.update(foreign)).isEqualTo(denied)
+        coVerify(exactly = 0) { localDataSource.create(any()) }
+        coVerify(exactly = 0) { localDataSource.update(any()) }
+    }
+
+    @Test
+    fun `demo reads accounts without scheduling remote pulls`() = runTest {
+        val demo = DemoConfig(DemoMode.Public)
+        val repo = repository(demo)
+        val row = entity().copy(currencyId = CurrencySymbol.USD.id)
+        every { localDataSource.getAll() } returns flowOf(listOf(row))
+        val expected = DomainResult.Success(listOf(row.toDomain()))
+        assertThat(repo.getAll().first()).isEqualTo(expected)
+        assertThat(repo.getAllIncludingArchived().first()).isEqualTo(expected)
+        appCoroutineContext.runAll()
+        coVerify(exactly = 0) { syncManager.pullServerData() }
+    }
 
     private val createdAt = "2024-01-01T00:00:00Z"
     private val updatedAt = "2024-02-01T12:30:00Z"

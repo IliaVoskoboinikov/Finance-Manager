@@ -19,6 +19,8 @@ when they share a single known currency. For an empty list, an unknown currency 
 multiple currencies, it uses the selected currency. Exchange rate conversion is pending
 ([FM-67](https://github.com/IliaVoskoboinikov/Finance-Manager/issues/67)).
 
+`DemoMode` identifies the mode by the exact package name. `DemoConfig` provides it through Hilt.
+
 ## Module dependency graph
 
 <!--region graph-->

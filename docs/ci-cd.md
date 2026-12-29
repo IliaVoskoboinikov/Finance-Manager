@@ -193,6 +193,20 @@ VERSION_CODE = X * 1_000_000 + Y * 1_000 + Z
 
 Decode base64 `JKS_KS` into ignored `app/release.jks`. [ConfigureBaseAndroid.kt](../build-logic/convention/src/main/kotlin/soft/divan/financemanager/ConfigureBaseAndroid.kt) reads `KEYSTORE_PASSWORD`, `KEY_ALIAS` and `KEY_PASSWORD` from the environment only. Release enables `isMinifyEnabled` and `isShrinkResources`. `r0adkll/upload-google-play@v1` prepares an `internal` draft. Final publication is manual in Play Console.
 
+## GitHub offline demo (`public-demo.yml`)
+
+Pull requests build an unsigned APK for the separate `soft.divan.financemanager.demo.public`
+package. The workflow checks R8, Lint, alignment and the final manifest. The 30-minute
+build timeout allows for a cold cache. Signing requires a manual run on master after
+Security and Android device tests pass. Specify the version and increase the version code.
+Configure the protected `public-demo` environment with a permanent key, passwords, alias
+and certificate fingerprint as described in the [build instructions](../app/README.MD#public-offline-demo).
+
+The `unsigned-demo` artifact passes the APK between jobs. The `signed-demo` artifact contains
+`Finance-Manager-Demo.apk` and `SHA256SUMS`. The workflow leaves release publication to a
+separate step. The next Pages deployment copies the English and Russian demo privacy policy
+from `.github/pages/demo-privacy.html`.
+
 ## Pages (`pages.yml`)
 
 The [project site](https://iliavoskoboinikov.github.io/Finance-Manager/) hosts the [landing page](../.github/pages/index.html), `nav-graph/` and `architecture/`. After successful master CI, `workflow_run` downloads `nav-graph-report` and `aalekh-report` and uses `actions/deploy-pages` without rebuilding. Deployment failures stay separate from CI. Manual runs select the latest successful master push with both artifacts.

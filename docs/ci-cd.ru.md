@@ -402,6 +402,18 @@ VERSION_CODE = X * 1_000_000 + Y * 1_000 + Z
 `draft` — то есть релиз создаётся, но не раскатывается; финальную публикацию делает человек
 в Play Console.
 
+## Офлайн-демо для GitHub (`public-demo.yml`)
+
+В PR собирается неподписанный APK отдельного пакета `soft.divan.financemanager.demo.public`.
+Проверяются R8, Lint, выравнивание и итоговый манифест. Лимит сборки 30 минут учитывает
+холодный кэш. Подпись доступна только при ручном запуске на master после Security и Android
+device tests. Укажи версию и возрастающий код. Для защищённого окружения `public-demo` нужны
+постоянный ключ, пароли, псевдоним и отпечаток сертификата по [инструкции](../app/README.ru.md#публичное-офлайн-демо).
+
+Артефакт `unsigned-demo` передаёт APK между заданиями. В `signed-demo` находятся
+`Finance-Manager-Demo.apk` и `SHA256SUMS`. Workflow не публикует релиз. Политику RU/EN
+для демо Pages копирует из `.github/pages/demo-privacy.html` при следующем деплое.
+
 ## Pages (`pages.yml`)
 
 Сайт проекта — <https://iliavoskoboinikov.github.io/Finance-Manager/>: лендинг

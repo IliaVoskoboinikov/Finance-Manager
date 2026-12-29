@@ -5,6 +5,8 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.preferencesDataStore
 import dagger.Module
+import soft.divan.financemanager.core.domain.model.DemoConfig
+import soft.divan.financemanager.core.domain.model.DemoMode
 import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -21,6 +23,12 @@ import javax.inject.Singleton
 @Module
 @InstallIn(SingletonComponent::class)
 object DataProviderModule {
+
+    /** Передаёт единый режим установки репозиториям и экрану счёта. */
+    @Provides
+    @Singleton
+    fun provideDemoConfig(@ApplicationContext context: Context): DemoConfig =
+        DemoConfig(DemoMode.fromPackage(context.packageName))
 
     private val Context.dataStore by preferencesDataStore("currency_dataStore")
 

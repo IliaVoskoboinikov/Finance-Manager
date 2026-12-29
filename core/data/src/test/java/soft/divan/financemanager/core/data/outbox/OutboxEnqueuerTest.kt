@@ -1,5 +1,7 @@
 package soft.divan.financemanager.core.data.outbox
 
+import soft.divan.financemanager.core.domain.model.DemoMode
+import soft.divan.financemanager.core.domain.model.DemoConfig
 import com.google.gson.Gson
 import io.mockk.CapturingSlot
 import io.mockk.coEvery
@@ -45,13 +47,30 @@ class OutboxEnqueuerTest {
         override suspend fun launchSync(block: suspend () -> Unit) = block()
     }
 
-    private val enqueuer = OutboxEnqueuer(
+    private val enqueuer = enqueuer()
+
+    private fun enqueuer(demo: DemoConfig? = null) = OutboxEnqueuer(
         localDataSource = localDataSource,
         gson = Gson(),
         clock = clock,
         appCoroutineContext = appCoroutineContext,
-        processor = { processor }
+        processor = { processor },
+        demoConfig = demo
     )
+
+    @Test
+    fun `offline demo skips queue and processor`() = runTest {
+        val demo = DemoConfig(DemoMode.Public)
+        val result = enqueuer(demo).enqueue(
+            OutboxEntityType.ACCOUNT,
+            "account",
+            "account",
+            OutboxOperation.CREATE
+        )
+        assertThat(result).isZero()
+        coVerify(exactly = 0) { localDataSource.enqueue(any()) }
+        coVerify(exactly = 0) { processor.process() }
+    }
 
     private fun captureEnqueued(): CapturingSlot<OutboxEntryEntity> {
         val slot = slot<OutboxEntryEntity>()

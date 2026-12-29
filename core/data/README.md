@@ -59,3 +59,7 @@ graph TB
     :core:data --> :core:security
     classDef android-library fill: #9BF6FF, stroke: #000, stroke-width: 2px, color: #000;
 ```
+
+## Offline demo
+
+Offline demo reads stay local and operations bypass the outbox. The public package accepts only USD when saving an account or transaction.

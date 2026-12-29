@@ -8,6 +8,8 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.booleanResource
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
 import com.github.skydoves.navgraph.annotations.NavDestination
@@ -42,6 +44,12 @@ fun AboutTheProgramScreen(
                 .verticalScroll(rememberScrollState())
         ) {
             Text(text = stringResource(R.string.about_the_program))
+            if (booleanResource(R.bool.offline_demo)) {
+                Text(
+                    text = stringResource(R.string.demo_privacy),
+                    modifier = Modifier.padding(16.dp)
+                )
+            }
         }
     }
 }

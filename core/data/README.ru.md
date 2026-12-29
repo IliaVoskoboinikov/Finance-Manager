@@ -82,3 +82,7 @@ graph TB
     :core:data --> :core:security
     classDef android-library fill: #9BF6FF, stroke: #000, stroke-width: 2px, color: #000;
 ```
+
+## Офлайн-демо
+
+В офлайн-демо чтение остаётся локальным, операции не попадают в Outbox. Публичный пакет принимает только USD при записи счёта или операции.

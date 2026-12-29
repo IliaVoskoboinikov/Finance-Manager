@@ -105,6 +105,24 @@ graph TB
 
 ```
 
+## Публичное офлайн-демо
+
+Пакет `soft.divan.financemanager.demo.public` устанавливается рядом с обычным приложением и
+локальной бетой. У него отдельное хранилище, только USD и нет синхронизации. Политика доступна
+в «Настройки → О программе» и в [тексте для Pages](../.github/pages/demo-privacy.html).
+
+```sh
+./gradlew -PofflineDemo=true -PpublicDemo=true -PversionCode=3002 -PversionName=0.3.0-beta.3 :app:assemblePublicDemo
+```
+
+Получится неподписанный APK. Для ручной сборки с подписью на master нужен GitHub Environment
+`public-demo` с защитой ветки и подтверждением. В нём настрой секреты DEMO_KEYSTORE (файл в base64),
+DEMO_STORE_PASSWORD, DEMO_KEY_ALIAS, DEMO_KEY_PASSWORD и переменную DEMO_CERT_SHA256
+(64 строчных шестнадцатеричных символа). Используй отдельный постоянный ключ. Укажи увеличенный
+код версии. Workflow Public offline demo проверяет APK, запускает Security и Android device tests, затем
+сохраняет подписанный APK и SHA256SUMS в артефактах без публикации.
+Перед выпуском проверь подписанный APK на устройстве, политику и обновление с предыдущего демо.
+
 ## Демо без сети
 
 С JDK 21 и SDK 36 запусти `./gradlew -PofflineDemo=true :app:installDebug`.

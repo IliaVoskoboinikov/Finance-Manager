@@ -1,5 +1,7 @@
 package soft.divan.financemanager.feature.account.impl.precenter.viewModel
 
+import soft.divan.financemanager.core.domain.model.DemoMode
+import soft.divan.financemanager.core.domain.model.DemoConfig
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -55,7 +57,8 @@ class AccountViewModel @AssistedInject constructor(
     private val clock: Clock,
     savedStateHandle: SavedStateHandle,
     private val drafts: FormDraftRepository,
-    @Assisted private val accountId: String?
+    @Assisted private val accountId: String?,
+    private val demoConfig: DemoConfig? = null
 ) : ViewModel() {
 
     /** Создаёт [AccountViewModel] с аргументом навигации из `AccountKey`. */
@@ -105,6 +108,7 @@ class AccountViewModel @AssistedInject constructor(
                 account = currentAccount,
                 mode = mode,
                 hasTransactions = hasTransactions,
+                currencyEditable = demoConfig?.mode != DemoMode.Public,
                 moneyCurrencyId = moneyCurrencyId
             )
         }
@@ -149,7 +153,11 @@ class AccountViewModel @AssistedInject constructor(
             id = draft?.recordId ?: UUID.randomUUID().toString(),
             name = draft?.name.orEmpty(),
             balance = draft?.balance ?: "0",
-            currencyId = draft?.currencyId ?: CurrencySymbol.RUB.id,
+            currencyId = draft?.currencyId ?: if (demoConfig?.mode == DemoMode.Public) {
+                CurrencySymbol.USD.id
+            } else {
+                CurrencySymbol.RUB.id
+            },
             createdAt = draft?.createdAt ?: now,
             updatedAt = draft?.createdAt ?: now
         )
@@ -203,6 +211,7 @@ class AccountViewModel @AssistedInject constructor(
     }
 
     fun updateCurrency(currencyId: String) {
+        if (demoConfig?.mode == DemoMode.Public) return
         updateDraft { it.copy(currencyId = currencyId) }
     }
 

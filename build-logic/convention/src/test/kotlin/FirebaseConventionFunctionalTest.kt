@@ -34,7 +34,7 @@ class FirebaseConventionFunctionalTest {
             }
             android {
                 namespace 'test.fixture'
-                compileSdk = ${Const.COMPILE_SKD}
+                compileSdk = ${Const.COMPILE_SDK}
             }
             assert pluginManager.hasPlugin('com.google.gms.google-services') == $expected
             assert pluginManager.hasPlugin('com.google.firebase.crashlytics') == $expected

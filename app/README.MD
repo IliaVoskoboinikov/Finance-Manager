@@ -85,6 +85,26 @@ graph TB
 
 ```
 
+## Public offline demo
+
+The `soft.divan.financemanager.demo.public` package installs alongside the regular app
+and the local beta. It has separate storage, supports only USD and disables sync.
+Read the privacy policy in **Settings → About** or in the [Pages source](../.github/pages/demo-privacy.html).
+
+```sh
+./gradlew -PofflineDemo=true -PpublicDemo=true -PversionCode=3002 -PversionName=0.3.0-beta.3 :app:assemblePublicDemo
+```
+
+This command builds an unsigned APK. For a manually signed build on master, configure
+the `public-demo` GitHub environment with branch protection and required approval.
+Set the secrets DEMO_KEYSTORE (base64-encoded file), DEMO_STORE_PASSWORD, DEMO_KEY_ALIAS
+and DEMO_KEY_PASSWORD, plus the DEMO_CERT_SHA256 variable (64 lowercase hexadecimal digits).
+Use a dedicated persistent key and increase the version code. The Public offline demo
+workflow checks the APK, runs Security and Android device tests, then stores the signed
+APK and SHA256SUMS as artifacts without publishing a release.
+Before release, verify the signed APK on a device, the privacy policy and the upgrade
+from the previous demo.
+
 ## Offline demo
 
 With JDK 21 and SDK 36 run `./gradlew -PofflineDemo=true :app:installDebug`.

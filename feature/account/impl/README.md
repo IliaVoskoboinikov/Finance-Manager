@@ -55,3 +55,7 @@ graph TB
 
     classDef android-library fill:#9BF6FF,stroke:#000,stroke-width:2px,color:#000;
 ```
+
+## Offline demo
+
+The public demo creates accounts in USD and disables currency selection.

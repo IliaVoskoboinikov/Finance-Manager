@@ -1,6 +1,9 @@
 package soft.divan.financemanager.core.data.repository
 
 import io.mockk.coEvery
+import soft.divan.financemanager.core.domain.model.CurrencySymbol
+import soft.divan.financemanager.core.domain.model.DemoConfig
+import soft.divan.financemanager.core.domain.model.DemoMode
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
@@ -39,17 +42,17 @@ import soft.divan.financemanager.core.loggingerror.ErrorLogger
 import java.math.BigDecimal
 import java.time.Instant
 
-class TransactionRepositoryImplTest {
+abstract class TransactionRepositoryFixture {
 
-    private val remoteDataSource = mockk<TransactionRemoteDataSource>()
-    private val localDataSource = mockk<TransactionLocalDataSource>(relaxUnitFun = true)
-    private val accountLocalDataSource = mockk<AccountLocalDataSource>()
-    private val categoryLocalDataSource = mockk<CategoryLocalDataSource>()
-    private val syncManager = mockk<TransactionSyncManager>(relaxed = true)
-    private val outboxEnqueuer = mockk<OutboxEnqueuer>(relaxed = true)
+    protected val remoteDataSource = mockk<TransactionRemoteDataSource>()
+    protected val localDataSource = mockk<TransactionLocalDataSource>(relaxUnitFun = true)
+    protected val accountLocalDataSource = mockk<AccountLocalDataSource>()
+    protected val categoryLocalDataSource = mockk<CategoryLocalDataSource>()
+    protected val syncManager = mockk<TransactionSyncManager>(relaxed = true)
+    protected val outboxEnqueuer = mockk<OutboxEnqueuer>(relaxed = true)
 
     /** По умолчанию в очереди нет операций над транзакцией. */
-    private val outboxLocalDataSource = mockk<OutboxLocalDataSource> {
+    protected val outboxLocalDataSource = mockk<OutboxLocalDataSource> {
         coEvery { hasOpenOperationsAffecting(any()) } returns false
     }
 
@@ -57,7 +60,7 @@ class TransactionRepositoryImplTest {
      * Выполняет блок как есть, но, как и настоящий runner, превращает откат в `Failure`:
      * сама атомарность проверяется отдельно, на реальном Room.
      */
-    private val transactionRunner = object : TransactionRunner {
+    protected val transactionRunner = object : TransactionRunner {
         override suspend fun <T> runInTransaction(block: suspend () -> T): T = try {
             block()
         } catch (e: TransactionRollbackException) {
@@ -65,10 +68,10 @@ class TransactionRepositoryImplTest {
             DomainResult.Failure(e.error) as T
         }
     }
-    private val appCoroutineContext = RecordingAppCoroutineContext()
-    private val errorLogger = mockk<ErrorLogger>(relaxed = true)
+    protected val appCoroutineContext = RecordingAppCoroutineContext()
+    protected val errorLogger = mockk<ErrorLogger>(relaxed = true)
 
-    private val repository = TransactionRepositoryImpl(
+    protected fun repository(demo: DemoConfig? = null) = TransactionRepositoryImpl(
         remoteDataSource = remoteDataSource,
         localDataSource = localDataSource,
         accountLocalDataSource = accountLocalDataSource,
@@ -78,14 +81,15 @@ class TransactionRepositoryImplTest {
         outboxEnqueuer = outboxEnqueuer,
         outboxLocalDataSource = outboxLocalDataSource,
         appCoroutineContext = appCoroutineContext,
-        errorLogger = errorLogger
+        errorLogger = errorLogger,
+        demoConfig = demo
     )
 
-    private val createdAt = "2024-01-01T00:00:00Z"
-    private val updatedAt = "2024-02-01T12:30:00Z"
-    private val transactionDate = "2024-01-15T10:00:00Z"
+    protected val createdAt = "2024-01-01T00:00:00Z"
+    protected val updatedAt = "2024-02-01T12:30:00Z"
+    protected val transactionDate = "2024-01-15T10:00:00Z"
 
-    private fun transaction(id: String = "local-t1") = Transaction(
+    protected fun transaction(id: String = "local-t1") = Transaction(
         id = id,
         accountLocalId = "local-a1",
         targetAccountLocalId = null,
@@ -99,7 +103,7 @@ class TransactionRepositoryImplTest {
         updatedAt = Instant.parse(updatedAt)
     )
 
-    private fun entity(
+    protected fun entity(
         localId: String = "local-t1",
         serverId: String? = "server-t1",
         syncStatus: SyncStatus = SyncStatus.SYNCED
@@ -119,7 +123,7 @@ class TransactionRepositoryImplTest {
         syncStatus = syncStatus
     )
 
-    private fun accountEntity(
+    protected fun accountEntity(
         localId: String = "local-a1",
         serverId: String? = "server-a1"
     ) = AccountEntity(
@@ -139,6 +143,53 @@ class TransactionRepositoryImplTest {
         coEvery { accountLocalDataSource.getByLocalId("local-a1") } returns accountEntity()
         coEvery { accountLocalDataSource.getByServerId("server-a1") } returns accountEntity()
     }
+}
+
+class DemoTransactionRepositoryTest : TransactionRepositoryFixture() {
+    @Test
+    fun `public demo rejects RUB and saves USD`() = runTest {
+        val repo = repository(DemoConfig(DemoMode.Public))
+        val rub = transaction().copy(currencyId = CurrencySymbol.RUB.id)
+        coEvery { localDataSource.getByLocalId(rub.id) } returns entity()
+        coEvery { localDataSource.insert(any()) } returns Unit
+        coEvery { localDataSource.update(any()) } returns Unit
+        val denied = DomainResult.Failure(DomainError.OperationNotAllowed)
+        assertThat(repo.create(rub)).isEqualTo(denied)
+        assertThat(repo.update(rub)).isEqualTo(denied)
+        coVerify(exactly = 0) { localDataSource.insert(any()) }
+        coVerify(exactly = 0) { localDataSource.update(any()) }
+        val usd = rub.copy(currencyId = CurrencySymbol.USD.id)
+        assertThat(repo.create(usd)).isEqualTo(DomainResult.Success(Unit))
+        assertThat(repo.update(usd)).isEqualTo(DomainResult.Success(Unit))
+        coVerify(exactly = 1) {
+            localDataSource.insert(match { it.currencyId == CurrencySymbol.USD.id })
+        }
+        coVerify(exactly = 1) {
+            localDataSource.update(match { it.currencyId == CurrencySymbol.USD.id })
+        }
+    }
+
+    @Test
+    fun `both demos read transactions without pull or refresh`() = runTest {
+        val row = entity(serverId = "server-t1")
+        every { localDataSource.getByAccountAndPeriod(any(), any(), any()) } returns flowOf(listOf(row))
+        coEvery { localDataSource.getByLocalId(row.localId) } returns row
+        for (mode in listOf(DemoMode.Local, DemoMode.Public)) {
+            val repo = repository(DemoConfig(mode))
+            val start = Instant.parse(createdAt)
+            val end = Instant.parse(updatedAt)
+            val period = repo.getByAccountAndPeriod(row.accountLocalId, start, end).first()
+            val item = repo.getById(row.localId) as DomainResult.Success
+            assertThat(period).isEqualTo(DomainResult.Success(listOf(item.data)))
+            appCoroutineContext.runAll()
+        }
+        coVerify(exactly = 0) { syncManager.pullFromRemoteForAccount(any(), any(), any()) }
+        coVerify(exactly = 0) { remoteDataSource.get(any()) }
+    }
+}
+
+class TransactionRepositoryImplTest : TransactionRepositoryFixture() {
+    private val repository = repository()
 
     /* ---------- create ---------- */
 

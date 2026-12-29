@@ -7,10 +7,10 @@ import org.gradle.api.Project
 
 fun BaseExtension.configureBaseAndroid(project: Project) {
     namespace = generateNamespace(project)
-    setCompileSdkVersion(Const.COMPILE_SKD)
+    setCompileSdkVersion(Const.COMPILE_SDK)
 
     defaultConfig {
-        minSdk = Const.MIN_SKD
+        minSdk = Const.MIN_SDK
     }
 
     signingConfigs {

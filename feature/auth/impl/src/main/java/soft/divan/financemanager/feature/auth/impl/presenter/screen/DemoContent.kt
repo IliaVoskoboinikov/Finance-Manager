@@ -1,5 +1,6 @@
 package soft.divan.financemanager.feature.auth.impl.presenter.screen
 
+import soft.divan.financemanager.core.domain.model.DemoMode
 import soft.divan.financemanager.feature.auth.impl.presenter.viewModel.DemoResetState
 import android.app.ActivityManager
 import android.content.Context
@@ -24,7 +25,7 @@ import soft.divan.financemanager.feature.auth.impl.R
 import soft.divan.financemanager.uikit.theme.FinanceManagerTheme
 
 internal val Context.isOfflineDemo: Boolean
-    get() = packageName == "soft.divan.financemanager.demo"
+    get() = DemoMode.fromPackage(packageName).isOffline
 
 internal fun Context.resetDemo(): Boolean {
     check(isOfflineDemo)
