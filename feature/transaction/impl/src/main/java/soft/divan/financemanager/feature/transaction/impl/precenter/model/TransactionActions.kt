@@ -6,6 +6,7 @@ import java.time.LocalTime
 data class TransactionActions(
     val onNavigateBack: () -> Unit,
     val onSave: () -> Unit,
+    val onConfirmCurrency: (String) -> Unit,
     val onAmountChange: (String) -> Unit,
     val onCommentChange: (String) -> Unit,
     val onDateChange: (LocalDate) -> Unit,

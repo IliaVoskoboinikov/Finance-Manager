@@ -9,4 +9,7 @@
     <string name="delete_transaction_">Удалить транзакцию?Delete the transaction?</string>
     <string name="this_action_cannot_be_undone">This action cannot be undone.</string>
     <string name="save">Save</string>
+    <string name="money_currency_changed">You entered this value in %1$s. The current currency is %2$s. The number will stay the same.</string>
+    <string name="money_currency_unknown">The original currency is unknown. The current currency is %1$s.</string>
+    <string name="confirm_money_currency">Confirm %1$s %2$s</string>
 </resources>
