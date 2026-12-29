@@ -217,12 +217,12 @@ reviews:
       instructions: |
         Room: FinanceManagerDatabase, сущности, DAO.
         - Любое изменение схемы (поле @Entity, его тип, таблица, индекс) — в этом же PR
-          поднята version в @Database.
+          поднята version в @Database, добавлены JSON новой схемы, Migration или
+          AutoMigration и проверка перехода через MigrationTestHelper.
         - Справочник категорий засевается кодом (seed/DefaultCategories,
-          SeedDatabaseCallback) при создании и после деструктивной миграции. Возврат к
-          createFromAsset не предлагай: ассет старше схемы стирается деструктивной миграцией.
-        - fallbackToDestructiveMigration до релиза — осознанное решение. Если PR готовит
-          релиз, нужны настоящие Migration и тест на MigrationTestHelper.
+          SeedDatabaseCallback) только при создании базы. Не предлагай createFromAsset.
+        - Не допускай деструктивной миграции даже при откате. При отсутствии пути
+          миграции открытие должно завершаться ошибкой с сохранением файла.
         - @ForeignKey и @Index не используются намеренно (offline-first, мягкие удаления,
           порядок синка в коде) — не предлагай добавить FK. Индекс как оптимизация
           допустим только с поднятием версии.

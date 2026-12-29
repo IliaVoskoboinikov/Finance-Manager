@@ -346,7 +346,13 @@ flowchart LR
     gate --> gh
 ```
 
-[Инструментальные тесты](../.github/workflows/device-tests.yml) проверяют SQLCipher, Keystore и хранилище на эмуляторах API 30 и 36. Запуск по понедельникам в 03:17 UTC, вручную, при изменении workflow или androidTest в PR и перед публикацией. Отчёты хранятся 7 дней. На локальном эмуляторе запусти `./gradlew :core:database:connectedDebugAndroidTest :core:security:connectedDebugAndroidTest :core:data:connectedDebugAndroidTest`. Ручная матрица устройств остаётся обязательной.
+[Инструментальные тесты](../.github/workflows/device-tests.yml) проверяют SQLCipher, Keystore
+и хранилище на эмуляторах API 30 и 36. Они запускаются по понедельникам в 03:17 UTC, вручную
+и перед публикацией. В PR запуск вызывают изменения самого workflow, `androidTest`, демо,
+`app/build.gradle.kts`, а также `src/main`, `schemas` или `build.gradle.kts` модуля `:core:database`.
+Отчёты хранятся 7 дней. На локальном эмуляторе запусти
+`./gradlew :core:database:connectedDebugAndroidTest :core:security:connectedDebugAndroidTest :core:data:connectedDebugAndroidTest`.
+Ручная матрица устройств остаётся обязательной.
 
 Для отправки в Telegram, Play и создания черновика GitHub нужны успешные `device-tests`, [secret-scan](../.github/workflows/security.yml) и `quality-gate`. Первые два запускаются без передачи секретов приложения.
 

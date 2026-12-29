@@ -73,10 +73,19 @@ class DefaultCategoriesTest {
 
     @Test
     fun `missing migration keeps the old database intact`() {
+        assertUnsupportedVersionPreserved(OLD_VERSION)
+    }
+
+    @Test
+    fun `downgrade keeps the newer database intact`() {
+        assertUnsupportedVersionPreserved(FUTURE_VERSION)
+    }
+
+    private fun assertUnsupportedVersionPreserved(version: Int) {
         val file = context.getDatabasePath(OLD_DATABASE_NAME)
         file.parentFile?.mkdirs()
         SQLiteDatabase.openOrCreateDatabase(file, null).use {
-            it.version = OLD_VERSION
+            it.version = version
             it.execSQL("CREATE TABLE legacy (id INTEGER)")
             it.execSQL("INSERT INTO legacy VALUES (1)")
         }
@@ -86,8 +95,11 @@ class DefaultCategoriesTest {
         try {
             assertThrows(IllegalStateException::class.java) { db.openHelper.writableDatabase }
             SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READONLY).use {
-                assertThat(it.version).isEqualTo(OLD_VERSION)
-                it.rawQuery("SELECT id FROM legacy", null).use { rows -> assertThat(rows.count).isOne() }
+                assertThat(it.version).isEqualTo(version)
+                it.rawQuery("SELECT id FROM legacy", null).use { rows ->
+                    assertThat(rows.moveToFirst()).isTrue()
+                    assertThat(rows.getInt(0)).isOne()
+                }
             }
         } finally {
             db.close()
@@ -98,5 +110,6 @@ class DefaultCategoriesTest {
     private companion object {
         const val OLD_DATABASE_NAME = "old_version.db"
         const val OLD_VERSION = 3
+        const val FUTURE_VERSION = Int.MAX_VALUE
     }
 }

@@ -32,8 +32,8 @@ Navigation 3, WorkManager). Модули: `app`, `core:*`, `feature:*:api` / `fe
 
 - Нет Room `@ForeignKey` / `@Index`: связи логические и разрешаются в коде (offline-first,
   раздельные `localId` / `serverId`, мягкое удаление через `PENDING_DELETE`).
-- `fallbackToDestructiveMigration`: до релиза реальных пользователей нет, данные
-  пересинхронизируются с сервера.
+- При отсутствии пути миграции Room сохраняет файл и возвращает ошибку открытия.
+  Деструктивная миграция запрещена и при обновлении, и при откате.
 - Логирование через `android.util.Log` — принятая в проекте конвенция.
 - `usesCleartextTraffic` и HTTP допустимы, пока `BuildConfig.HOST` указывает на тестовый стенд
   (`http://yourflow.pro/`); переход на HTTPS перед прод-бэкендом — задача FM-99 на доске.
@@ -62,7 +62,8 @@ Navigation 3, WorkManager). Модули: `app`, `core:*`, `feature:*:api` / `fe
 
 - Новая логика UseCase / ViewModel / репозитория — юнит-тесты: успех, граничные случаи, ошибки.
 - Новые публичные классы и функции — KDoc; новый UI-компонент — `@Preview`.
-- Изменение схемы Room — поднятая `version` в `@Database`.
+- Изменение схемы Room — поднятая `version` в `@Database`, новый JSON схемы,
+  `Migration` или `AutoMigration` и тест с `MigrationTestHelper`.
 - Изменение навигации — аннотации `@NavDestination` / `@NavEdge` / `@NavPreview` и обновлённые
   `*/nav/*.nav` (`./gradlew navDump`).
 - Новая строка — в `values/` и `values-ru/`.

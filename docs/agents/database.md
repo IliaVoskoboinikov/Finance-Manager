@@ -60,11 +60,16 @@
     a failed lookup as "nothing found locally" — in a pull that inserts duplicates.
 
 ## Migrations
-*   For production, schema changes REQUIRE a `Migration` plus a migration test
-    (`MigrationTestHelper`); `exportSchema = true` is enabled for this.
-*   Keep the exported JSON for every supported schema in `core/database/schemas`.
-    Schema 9 upgrades to 10 through Room AutoMigration. Never enable destructive fallback or
-    silently replace a pre-encryption file. Missing keys require explicit recovery.
+*   For every schema change, bump the database version, keep `exportSchema = true` and commit
+    the new JSON in `core/database/schemas`. Preserve all previously supported snapshots.
+*   Declare an `AutoMigration` on the database or register a manual `Migration` in
+    `withAppDefaults()`. Validate each step against the target JSON with `MigrationTestHelper`
+    and dropped-table validation enabled.
+*   In `SqlCipherDatabaseFactoryTest`, open each supported older schema with the production
+    factory. Check that balances, transactions, Outbox entries and existing drafts survive
+    and that categories are not seeded again. Run `:core:database:connectedDebugAndroidTest`.
+*   Never enable destructive fallback, including on downgrade, or silently replace a
+    pre-encryption file. Missing keys require explicit recovery.
 
 ## Seed data
 *   Reference data the app needs offline (the 24 categories) is seeded in code:
