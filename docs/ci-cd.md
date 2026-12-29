@@ -348,6 +348,13 @@ flowchart LR
 
 [Инструментальные тесты](../.github/workflows/device-tests.yml) проверяют SQLCipher, Keystore и хранилище на эмуляторах API 30 и 36. Запуск по понедельникам в 03:17 UTC, вручную, при изменении workflow или androidTest в PR и перед публикацией. Отчёты хранятся 7 дней. На локальном эмуляторе запусти `./gradlew :core:database:connectedDebugAndroidTest :core:security:connectedDebugAndroidTest :core:data:connectedDebugAndroidTest`. Ручная матрица устройств остаётся обязательной.
 
+В `cd_tests.yml` и `cd_release.yml` по умолчанию у `GITHUB_TOKEN` есть только `contents: read`
+для checkout. Джоба `publish-play` скачивает артефакт текущего запуска и использует сервисный
+аккаунт Google Play, поэтому у неё `permissions: {}`. Только `github-release` получает
+`contents: write` для создания черновика. Для вызова `security.yml` джоба `secret-scan`
+дополнительно объявляет `pull-requests: write` для `dependency-review`, который запускается
+только на `pull_request`.
+
 Для отправки в Telegram, Play и создания черновика GitHub нужны успешные `device-tests`, [secret-scan](../.github/workflows/security.yml) и `quality-gate`. Первые два запускаются без передачи секретов приложения.
 
 **Публикация только после зелёного гейта.** Джоба `quality-gate` вызывает `ci.yml` как reusable
@@ -539,7 +546,6 @@ CI намеренно тонкий, поэтому «где что настро�
 
 | Задача | Что сейчас не так |
 | :--- | :--- |
-| [FM-71](https://github.com/IliaVoskoboinikov/Finance-Manager/issues/71) | в `cd_tests.yml` и `cd_release.yml` нет явного блока `permissions:` |
 | [FM-74](https://github.com/IliaVoskoboinikov/Finance-Manager/issues/74) | `YANDEX_CLIENT_ID` не передаётся в сборки CI и CD — вход через Яндекс в них не работает |
 | [FM-75](https://github.com/IliaVoskoboinikov/Finance-Manager/issues/75) | `printVersionName` не знает про `-PversionName`, Telegram-отчёты показывают неверную версию |
 | [FM-77](https://github.com/IliaVoskoboinikov/Finance-Manager/issues/77) | тесты в CI идут дважды: в `run-tests` и в `run-coverage` |
