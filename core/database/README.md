@@ -12,6 +12,7 @@ Local application database.
 |---|---|
 | `transactions`, `account`, `category`, `currency` | Domain data. Room is the source of truth. |
 | `outbox` | Outgoing operations with status, attempt count and request snapshot. |
+| `form_drafts` | Account and transaction drafts in the same encrypted database. |
 
 The same Room transaction records the domain change and its `outbox` entry atomically. See [outbox](../../docs/outbox.md) and [delivery guarantees](../../docs/idempotency.md).
 
@@ -28,7 +29,7 @@ The holder receives key bytes. `:core:data` manages the keys and provides the ho
 ## Schema and seed data
 
 - `SeedDatabaseCallback` inserts `seed/DefaultCategories` with server GUIDs on creation. Categories are available on first launch, including offline guests.
-- The production builder and matching test databases (`TestDatabaseFactory`) use `withAppDefaults()` for seeding. [Schemas 9 and 10](schemas) use an automatic migration. If no migration exists the file is preserved. See [upgrades](../../docs/bd.md).
+- The production builder and matching test databases (`TestDatabaseFactory`) use `withAppDefaults()` for seeding. [Schemas 9–12](schemas) use migrations 9→10, 10→11 and 11→12. If no migration exists the file is preserved. See [upgrades](../../docs/bd.md).
 - `DatabaseFiles` detects unencrypted databases from older builds.
 
 > Every schema change, including a new table, requires a version bump (`@Database(version = …)`).
@@ -58,6 +59,6 @@ graph TB
 
 ## Sample data
 
-Only `soft.divan.financemanager.demo` registers the additional Room callback `DemoSeed`. On database creation it adds three accounts, three currencies and 270 transactions over 178 days. It uses the 24 default categories. Balances derive from transactions. The outbox stays empty.
+Only `soft.divan.financemanager.demo` registers the additional Room callback `DemoSeed`. On database creation it adds one USD account and 90 transactions over 178 days. It uses the 24 default categories. The balance derives from transactions. The outbox stays empty.
 
 Check isolation with `./gradlew :core:database:testDebugUnitTest --tests "*DemoSeedTest"`.

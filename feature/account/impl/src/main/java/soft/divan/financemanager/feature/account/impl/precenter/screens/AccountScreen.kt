@@ -56,6 +56,7 @@ import soft.divan.financemanager.feature.account.impl.precenter.model.AccountUiS
 import soft.divan.financemanager.feature.account.impl.precenter.model.mockAccountUiStateSuccess
 import soft.divan.financemanager.feature.account.impl.precenter.viewModel.AccountViewModel
 import soft.divan.financemanager.uikit.components.ContentTextListItem
+import soft.divan.financemanager.uikit.components.MoneyCurrencyNotice
 import soft.divan.financemanager.uikit.components.DeleteButton
 import soft.divan.financemanager.uikit.components.ErrorContent
 import soft.divan.financemanager.uikit.components.FMDriver
@@ -87,7 +88,9 @@ private fun AccountScreenPreview() {
                 onUpdateBalance = { },
                 onUpdateCurrency = { },
                 onSave = { },
-                onDelete = { }
+                onConfirmCurrency = { },
+                onDelete = { },
+                onRetry = { }
             ),
             snackbarHostState = remember { SnackbarHostState() }
         )
@@ -118,7 +121,8 @@ fun AccountScreenScreen(
     val resources = LocalResources.current
     val currentOnNavigateBack by rememberUpdatedState(onNavigateBack)
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(viewModel) {
+        viewModel.loadAccount()
         viewModel.eventFlow.collect { event ->
             when (event) {
                 is AccountEvent.Saved -> currentOnNavigateBack()
@@ -143,7 +147,9 @@ fun AccountScreenScreen(
             onUpdateBalance = viewModel::onBalanceInputChanged,
             onUpdateCurrency = viewModel::updateCurrency,
             onSave = viewModel::createAccount,
-            onDelete = viewModel::delete
+            onConfirmCurrency = viewModel::confirmCurrencyChange,
+            onDelete = viewModel::delete,
+            onRetry = viewModel::loadAccount
         ),
         snackbarHostState = snackbarHostState
     )
@@ -167,7 +173,8 @@ fun AccountContent(
                     navigationIconClick = actions.onNavigateBack,
                     actionIcon = Icons.Filled.ArrowConfirm,
                     actionIconClick = actions.onSave,
-                    isActionEnabled = uiState is AccountUiState.Success
+                    isActionEnabled = uiState is AccountUiState.Success &&
+                        uiState.currencyChangeFrom == null
                 )
             )
         },
@@ -175,7 +182,7 @@ fun AccountContent(
     ) { paddingValues ->
         Box(modifier = Modifier.padding(paddingValues)) {
             when (uiState) {
-                is AccountUiState.Error -> ErrorContent(onClick = actions.onSave)
+                is AccountUiState.Error -> ErrorContent(onClick = actions.onRetry)
 
                 is AccountUiState.Loading -> LoadingProgressBar()
 
@@ -208,6 +215,17 @@ fun CreateAccountForm(
         Name(uiState.account.name, actions.onUpdateName)
         FMDriver()
         Balance(uiState.account.balance, actions.onUpdateBalance)
+        uiState.currencyChangeFrom?.let { from ->
+            val target = uiState.account.currencyId
+            if (target.isNotEmpty()) {
+                MoneyCurrencyNotice(
+                    from = CurrencySymbol.getById(from)?.code ?: from,
+                    to = CurrencySymbol.getById(target)?.code ?: target,
+                    value = uiState.account.balance,
+                    onConfirm = { actions.onConfirmCurrency(target) }
+                )
+            }
+        }
         FMDriver()
         Currency(
             currency = CurrencySymbol.fromId(uiState.account.currencyId),
@@ -219,7 +237,7 @@ fun CreateAccountForm(
         FMDriver()
         Spacer(modifier = Modifier.height(24.dp))
         if (uiState.mode is AccountMode.Create) {
-            SaveButton(actions.onSave)
+            SaveButton(actions.onSave, enabled = uiState.currencyChangeFrom == null)
         } else {
             DeleteButton(onClick = { isShowDeleteDialog = true })
         }

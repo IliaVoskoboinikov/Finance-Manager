@@ -4,6 +4,8 @@
 
 ## Responsibility
 
+`MoneyCurrencyNotice` shows the original and new currencies and asks the user to confirm the amount.
+
 Shared UI components.
 
 ## Conventions

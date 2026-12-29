@@ -2,7 +2,7 @@
 
 **English** · [Русский](bd.ru.md)
 
-The local database stores financial data offline and supplies `core:data`. It holds accounts, income and expense categories, transactions and synchronization state. The model separates `localId` and `serverId` for offline work followed by synchronization.
+The local database stores financial data offline and supplies `core:data`. It holds accounts, income and expense categories, transactions, synchronization state and local [form drafts](./form-drafts.md). The model separates `localId` and `serverId` for offline work followed by synchronization.
 
 ---
 
@@ -60,7 +60,9 @@ Repositories and sync managers maintain integrity. As transaction volume grows, 
 
 ## Limitations
 
-- **Supported versions.** Room 2.8.4 supports [schemas 9 and 10](../core/database/schemas). Schema 9 was exported through KSP from `faeb2cc1`. Version 10 keeps `accountLocalId` and removes the `accountServerId` copy. Automatic migration 9 → 10 preserves accounts, transactions and the queue. Other older versions and downgrades lack migration paths. Room preserves the file when opening fails.
+- **Supported versions.** Room 2.8.4 supports [schemas 9–12](../core/database/schemas). Schema 9 was exported through KSP from `faeb2cc1`. Version 10 keeps `accountLocalId` and removes the `accountServerId` copy. Automatic migration 9 → 10 preserves accounts, transactions and the queue. Versions before 9 and downgrades lack migration paths. Room preserves the file when opening fails.
+- **Migration 10 → 11** adds the draft table and preserves existing data.
+- **Migration 11 → 12** adds `moneyCurrencyId` to `form_drafts`. The field stays empty for older rows because the original input currency is unknown.
 - **Preview v.0.2.0 uses unencrypted SQLite schema 4.** There is no automatic SQLCipher import. Before upgrading, manually record accounts, balances and history in a safe place and verify totals. If those records are needed, postpone the upgrade. A missing keyset opens recovery. Restarting cannot convert the file. Reset permanently deletes the records.
 - **Category seeding.** `SeedDatabaseCallback` inserts 24 `DefaultCategories` at creation. Their IDs match server GUIDs, allowing sync to update existing rows and guest transactions to reference known categories after sign-in. Previously `category_db.db` was an asset older than the schema. Destructive migration discarded it, leaving fresh installations without categories ([FM-128](https://github.com/IliaVoskoboinikov/Finance-Manager/issues/128)).
 

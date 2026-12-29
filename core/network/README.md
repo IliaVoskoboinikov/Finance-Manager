@@ -10,6 +10,14 @@ The OkHttp API cache is disabled. Responses containing amounts would otherwise b
 
 `BigDecimalTypeAdapter` parses amounts directly into `BigDecimal` without `Double`. Invalid input produces `JsonSyntaxException` with the field path and no value. On Android 8–11 `BigDecimal(String)` includes the full number in its error message, which could reach logs.
 
+## API_TOKEN configuration
+
+In a regular build, `project.getSecret("API_TOKEN")` checks the environment variable
+first and falls back to local `local.properties` when it is unset.
+With `-PofflineDemo=true`, debug and beta builds skip both sources and set
+`BuildConfig.API_TOKEN` to an empty string. The [demo app](../../app/README.MD#offline-demo)
+has no `INTERNET` permission.
+
 ## Module dependency graph
 
 <!--region graph-->

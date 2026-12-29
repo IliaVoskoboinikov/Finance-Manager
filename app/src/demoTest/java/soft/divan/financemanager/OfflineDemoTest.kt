@@ -29,7 +29,8 @@ class OfflineDemoTest {
         )
         awaitText(activity.getString(AuthResources.string.demo_start)).performClick()
         awaitText(activity.getString(R.string.account)).performClick()
-        awaitText("Demo · RUB").assertIsDisplayed()
+        awaitText("Demo · USD").assertIsDisplayed()
+        awaitText("5700 $").assertIsDisplayed()
         assertTrue(FirebaseApp.getApps(activity).isEmpty())
     }
 

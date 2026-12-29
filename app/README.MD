@@ -92,6 +92,24 @@ With JDK 21 and SDK 36 run `./gradlew -PofflineDemo=true :app:installDebug`.
 The manifest omits INTERNET and FirebaseInitProvider. The demo ignores local Firebase configuration.
 The flag disables release builds. Remove it to install the normal app. Use only fictional data.
 
-Select **Open demo**. Check balances in three currencies and six months of history.
+Select **Open demo**. On a clean install, check the Demo · USD account with a $5,700 balance and 90 transactions over 178 days.
 In Settings open Profile and select **Reset demo**. Android stops the process and clears only the demo package, including settings. Relaunch for fresh data.
 On a clean emulator verify entry and navigation to accounts with `./gradlew -PofflineDemo=true :app:connectedDebugAndroidTest`.
+
+### Local beta
+
+```sh
+./gradlew -PofflineDemo=true -PversionCode=3000 -PversionName=0.3.0-beta.1 :app:assembleBeta
+```
+
+The build produces `app/build/outputs/apk/beta/app-beta.apk` with R8, debugging disabled
+and a local debug signature. Use it for device testing. Public release is disabled.
+The demo ignores API_TOKEN and YANDEX_CLIENT_ID even when configured locally.
+
+Debug and beta share the demo package. With matching signing keys, upgrading from a
+lower version code preserves records, including older RUB and EUR accounts. Android
+may reject an older debug build over beta. The regular app installs separately.
+
+**Limitation.** Totals add different currencies without conversion. For example, 53 ₽,
+$53 and €53 incorrectly total 159 ₽. Verify totals using a single currency.
+Copy any records you need before resetting. Reset permanently clears both demo builds.

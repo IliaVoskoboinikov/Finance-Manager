@@ -8,6 +8,11 @@
         android:label="@string/demo_name"
         android:usesCleartextTraffic="false"
         tools:replace="android:label,android:usesCleartextTraffic">
+        <!-- Правило удаления транзитивного preview, класс в QA не нужен. -->
+        <activity
+            android:name="androidx.compose.ui.tooling.PreviewActivity"
+            tools:ignore="MissingClass"
+            tools:node="remove" />
         <activity
             android:name=".presenter.MainActivity"
             android:label="@string/demo_name"

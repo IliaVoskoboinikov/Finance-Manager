@@ -14,6 +14,12 @@ Only one save or delete runs at a time. After success the screen stops accepting
 
 The module implements `AccountFeatureApi` from `:feature:account:api` and registers `AccountKey` in the app's `entryProvider`.
 
+After the system kills the process, the form restores the name, balance and currency
+from a [local draft](../../../docs/form-drafts.md).
+Changing the currency after entering a balance requires confirmation of the number
+in the new currency. If sync updated the balance during the currency change, the form
+shows the new balance and waits for the user to save again.
+
 ## Module dependency graph
 
 <!--region graph-->

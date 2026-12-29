@@ -31,6 +31,13 @@ Account and transaction pulls serialize merges to prevent concurrent read-then-i
 
 Data sources and `RoomTransactionRunner` obtain the database for each call through `DatabaseHolder` from `LocalDataModule`. Pull managers, `CategoryRepositoryImpl.getByType` and `OutboxProcessor` use `DataGenerationGuard` to keep late responses out of a new database after sign-out and wipe. See [encryption](../../docs/encryption.md).
 
+## Form drafts
+
+`FormDraftRepositoryImpl` stores input in SQLCipher through `DatabaseHolder`.
+The mapper stores the input currency separately from the selected account currency.
+`TransactionRunner` updates the record and replaces its draft with a completion marker
+in a single transaction. See [form drafts](../../docs/form-drafts.md).
+
 ## Module dependency graph
 
 <!--region graph-->

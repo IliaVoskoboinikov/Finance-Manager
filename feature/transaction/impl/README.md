@@ -14,6 +14,16 @@ Only one save or delete runs at a time. After success the screen stops accepting
 
 When a new transaction lacks an account or a matching category, the screen shows an empty state. Without an account, **Create account** opens `AccountKey` from `:feature:account:api`. Without categories, the screen explains the issue and offers **Close**. The screen observes the database and opens the form as soon as the data is available. It then preserves the user's input without rebuilding the form.
 
+After the system kills the process, the form restores input from a
+[local draft](../../../docs/form-drafts.md).
+If sync changed the account, currency or category during editing, the form refreshes,
+keeps the input and asks for confirmation again.
+When editing a transaction, the form checks the explicitly selected account's currency
+before writing and saves restored edits back to the draft.
+Changing the currency of an entered amount requires confirmation of the number in
+the new currency. Selecting an account also records the amount's currency. If sync
+changed the amount, the user sees the new value and confirms it before moving the transaction.
+
 ## Module dependency graph
 
 <!--region graph-->

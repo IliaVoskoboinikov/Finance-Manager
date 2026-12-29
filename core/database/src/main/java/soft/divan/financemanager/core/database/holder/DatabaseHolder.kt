@@ -19,6 +19,9 @@ import soft.divan.financemanager.core.database.db.FinanceManagerDatabase
  */
 interface DatabaseHolder : DataGenerationGuard {
 
+    /** Сохраняет привязку к текущим данным для нескольких независимых вызовов. */
+    fun captureDataGeneration(): DataGenerationGuard
+
     /** Текущее состояние: открыта, закрывается или закрыта. */
     val state: StateFlow<DatabaseState>
 

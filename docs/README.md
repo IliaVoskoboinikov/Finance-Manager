@@ -18,6 +18,8 @@ See the [task board](https://github.com/users/IliaVoskoboinikov/projects/5) for 
 ## Data and synchronization
 
 - [Local database](./bd.md) — entities, relationships, schema version and migrations.
+- [Form drafts](./form-drafts.md) — restoring input and removing drafts.
+
 - [Synchronization](./synchronization.md) — background data sync.
 - [Outbox](./outbox.md) — how local changes reach the server.
 - [Idempotency](./idempotency.md) — ACKs, deduplication, keys and read-back on retries.

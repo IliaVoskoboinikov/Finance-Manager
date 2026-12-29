@@ -10,6 +10,15 @@ The local data contract is independent of Android and keys. It defines `LocalDat
 
 `utli/UiDateFormatter` formats `Instant` for display using the device's time zone and locale. `withDate` and `withTime` change the date or time separately. The formatter deliberately avoids parsing display strings back because they omit seconds.
 
+`FormDraft` and `FormDraftRepository` model local input and atomic completion of
+account and transaction forms. See the [draft lifecycle](../../docs/form-drafts.md).
+`moneyCurrencyId` stores the currency of the entered amount independently of the account currency.
+
+`GetTransactionsByPeriodUseCase` uses the filtered transactions' currency for the total
+when they share a single known currency. For an empty list, an unknown currency or
+multiple currencies, it uses the selected currency. Exchange rate conversion is pending
+([FM-67](https://github.com/IliaVoskoboinikov/Finance-Manager/issues/67)).
+
 ## Module dependency graph
 
 <!--region graph-->

@@ -6,5 +6,7 @@ data class AccountActions(
     val onUpdateBalance: (String) -> Unit,
     val onUpdateCurrency: (String) -> Unit,
     val onSave: () -> Unit,
-    val onDelete: () -> Unit
+    val onConfirmCurrency: (String) -> Unit,
+    val onDelete: () -> Unit,
+    val onRetry: () -> Unit
 )
