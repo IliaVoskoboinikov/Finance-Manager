@@ -50,7 +50,7 @@ class AndroidAppConventionPlugin : Plugin<Project> {
                 defaultConfig {
                     versionCode = versionCodeProp ?: Const.VERSION_CODE
                     versionName = versionNameProp ?: Const.VERSION_NAME
-                    targetSdk = Const.COMPILE_SKD
+                    targetSdk = Const.COMPILE_SDK
                 }
 
                 buildFeatures.compose = true

@@ -6,8 +6,8 @@ class ConstTest {
     @Test
     fun `namespace and sdk constants match project configuration`() {
         assertThat(Const.NAMESPACE).isEqualTo("soft.divan.financemanager")
-        assertThat(Const.COMPILE_SKD).isEqualTo(36)
-        assertThat(Const.MIN_SKD).isEqualTo(26)
+        assertThat(Const.COMPILE_SDK).isEqualTo(36)
+        assertThat(Const.MIN_SDK).isEqualTo(26)
         assertThat(Const.JAVA_VERSION).isEqualTo("11")
     }
 
@@ -19,6 +19,6 @@ class ConstTest {
 
     @Test
     fun `min sdk is not greater than compile sdk`() {
-        assertThat(Const.MIN_SKD).isLessThanOrEqualTo(Const.COMPILE_SKD)
+        assertThat(Const.MIN_SDK).isLessThanOrEqualTo(Const.COMPILE_SDK)
     }
 }
