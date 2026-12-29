@@ -41,7 +41,10 @@
     lock (sign-out itself calls the wipe).
 *   PIN lockouts are measured on `MonotonicClock` (`elapsedRealtime`), never on the wall clock —
     the user can move the wall clock forward to skip a pause. The wall `Clock` only turns the
-    remaining time into an `Instant` for the UI.
+    remaining time into an `Instant` for L2. L0/L1 use an elapsed deadline. Persist the boot
+    count with each pause so a previous boot's timestamp cannot restart an expired pause.
+    On L0/L1 successful biometrics unlock the UI even if resetting the PIN counter fails.
+    Keep the previous counter in that case.
 *   Biometrics unlock the DEK only via `BiometricPrompt.CryptoObject` with `BIOMETRIC_STRONG`;
     an invalidated or missing biometric key removes the biometric copy (PIN remains), it never wipes
     data; an unreadable Keystore (`KeystoreUnreadableException`) is treated as transient and keeps

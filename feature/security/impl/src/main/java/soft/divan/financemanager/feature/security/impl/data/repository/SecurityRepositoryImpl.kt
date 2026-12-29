@@ -27,7 +27,7 @@ class SecurityRepositoryImpl @Inject constructor(
 
     @Synchronized
     override fun unlockUiWithPin(pin: String): PinCheckResult {
-        val attempts = securityLocalDataSource.readPinAttempts()
+        val attempts = readAttempts()
         val status = status(attempts)
         if (status.lockedUntilElapsed != null) return PinCheckResult.LockedOut(status)
 
@@ -46,10 +46,23 @@ class SecurityRepositoryImpl @Inject constructor(
     }
 
     @Synchronized
-    override fun uiPinLockStatus(): PinLockStatus = status(securityLocalDataSource.readPinAttempts())
+    override fun uiPinLockStatus(): PinLockStatus = status(readAttempts())
+
+    private fun readAttempts(): PinAttempts {
+        val stored = securityLocalDataSource.readPinAttempts()
+        val restored = policy.restore(stored)
+        if (restored != stored) securityLocalDataSource.writePinAttempts(restored)
+        return restored
+    }
 
     @Synchronized
-    override fun resetUiPinAttempts(): Boolean = securityLocalDataSource.writePinAttempts(PinAttempts())
+    override fun resetUiPinAttempts(): Boolean {
+        val previous = securityLocalDataSource.readPinAttempts()
+        if (securityLocalDataSource.writePinAttempts(PinAttempts())) return true
+        // commit() меняет кеш даже при сбое записи. Возвращаем прежний учёт и в память.
+        securityLocalDataSource.writePinAttempts(previous)
+        return false
+    }
 
     private fun status(attempts: PinAttempts) =
         PinLockStatus(lockedUntilElapsed = policy.lockedUntilElapsed(attempts))

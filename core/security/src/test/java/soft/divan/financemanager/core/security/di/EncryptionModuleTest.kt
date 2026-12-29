@@ -1,6 +1,7 @@
 package soft.divan.financemanager.core.security.di
 
 import android.content.Context
+import android.provider.Settings
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.test.core.app.ApplicationProvider
@@ -32,7 +33,9 @@ class EncryptionModuleTest {
 
     @Test
     fun `monotonic clock counts time since boot and never goes back`() {
-        val clock = EncryptionModule.provideMonotonicClock()
+        Settings.Global.putInt(context.contentResolver, Settings.Global.BOOT_COUNT, 7)
+        val clock = EncryptionModule.provideMonotonicClock(context)
+        assertThat(clock.bootCount).isEqualTo(7)
 
         val first = clock.elapsedMillis()
         val second = clock.elapsedMillis()

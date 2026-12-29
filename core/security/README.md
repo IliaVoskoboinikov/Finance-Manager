@@ -18,7 +18,7 @@
     в `noBackupFilesDir/security/keyset.preferences_pb`;
   - `PinKeyDerivation` (PBKDF2-HMAC-SHA256), `PinAttemptPolicy` (паузы и стирание за неверный
     PIN; паузы — по `MonotonicClock`, для UI-замка L0/L1 доступен монотонный срок окончания
-    паузы через `lockedUntilElapsed`), `AesGcm`.
+    паузы через `lockedUntilElapsed`, перезагрузка определяется по `BOOT_COUNT`), `AesGcm`.
 
 Модуль знает о ключах, но не о базе: открывает базу `:core:database`, связывает одно с другим
 `:core:data`. Дизайн — [docs/encryption.md](../../docs/encryption.md).

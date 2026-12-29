@@ -59,9 +59,11 @@ class Keyset(
  * @property failures Сколько неверных попыток подряд.
  * @property lockoutMillis Длительность паузы после последней ошибки (0 — паузы нет).
  * @property lockoutStartedAtElapsed Показание [MonotonicClock] в момент последней ошибки.
+ * @property bootCount Номер загрузки при установке паузы, если известен.
  */
 data class PinAttempts(
     val failures: Int = 0,
     val lockoutMillis: Long = 0,
-    val lockoutStartedAtElapsed: Long = 0
+    val lockoutStartedAtElapsed: Long = 0,
+    val bootCount: Int? = null
 )

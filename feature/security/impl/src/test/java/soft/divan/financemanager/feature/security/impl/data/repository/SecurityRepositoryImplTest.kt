@@ -153,6 +153,22 @@ class SecurityRepositoryImplTest {
     }
 
     @Test
+    fun `failed biometric reset restores the previous attempt count in memory`() {
+        val previous = PinAttempts(5, 30_000L, 0L)
+        var stored = previous
+        every { dataSource.readPinAttempts() } answers { stored }
+        every { dataSource.writePinAttempts(any()) } answers {
+            stored = firstArg()
+            false
+        }
+
+        assertThat(repository.resetUiPinAttempts()).isFalse()
+        assertThat(stored).isEqualTo(previous)
+        assertThat(repository.unlockUiWithPin(PIN)).isInstanceOf(PinCheckResult.LockedOut::class.java)
+        verify(exactly = 0) { dataSource.getPin() }
+    }
+
+    @Test
     fun `failed reset after correct pin keeps the lock`() {
         every { dataSource.readPinAttempts() } returns PinAttempts()
         every { dataSource.writePinAttempts(any()) } returns true

@@ -74,7 +74,7 @@ class SecurityLocalDataSourceImplTest {
     @Test
     fun `attempts survive recreation and are cleared when pin is replaced or deleted`() {
         every { cryptoManager.encrypt(any(), any()) } returns ENCRYPTED
-        val attempts = PinAttempts(5, 30_000L, 10_000L)
+        val attempts = PinAttempts(5, 30_000L, 10_000L, bootCount = 7)
         dataSource.savePin(HASH)
         assertThat(dataSource.writePinAttempts(attempts)).isTrue()
 

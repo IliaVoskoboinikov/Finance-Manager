@@ -71,8 +71,7 @@ class PinLockViewModel @Inject constructor(
                     error = null,
                     dataProtectedByPin = pinLevel,
                     biometricEnabled = !pinLevel || biometrics.observeEnabled().first(),
-                    isGuest = getAuthStatus().first() != AuthStatus.AUTHORIZED,
-                    inProgress = false
+                    isGuest = getAuthStatus().first() != AuthStatus.AUTHORIZED
                 )
             }
         }
@@ -144,20 +143,15 @@ class PinLockViewModel @Inject constructor(
         _uiState.update { it.copy(inProgress = true) }
         viewModelScope.launch {
             val unlocked = session == null || biometrics.finishUnlock(session)
-            val error = when {
-                !unlocked -> PinLockError.BiometricInvalidated
-
-                !_uiState.value.dataProtectedByPin && !unlockWithPin.resetUiPinAttempts() ->
-                    PinLockError.StorageError
-
-                else -> null
+            // На L0/L1 системная биометрия самостоятельна. Сбой сброса оставляет прежний учёт PIN.
+            if (unlocked && !_uiState.value.dataProtectedByPin) unlockWithPin.resetUiPinAttempts()
+            _uiState.update {
+                it.copy(
+                    inProgress = false,
+                    error = if (unlocked) null else PinLockError.BiometricInvalidated
+                )
             }
-            if (error == PinLockError.StorageError) {
-                showStatus(getPinLockStatus(), error)
-            } else {
-                _uiState.update { it.copy(inProgress = false, error = error) }
-                if (error == null) _events.send(PinLockEvent.Unlocked)
-            }
+            if (unlocked) _events.send(PinLockEvent.Unlocked)
         }
     }
 

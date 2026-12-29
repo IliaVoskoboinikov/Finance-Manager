@@ -130,26 +130,20 @@ class PinLockViewModelTest {
     }
 
     @Test
-    fun `biometric reset blocks pin input and can be retried on failure`() = runTest {
+    fun `biometric reset blocks input after reentry and unlocks on write failure`() = runTest {
         val reset = CompletableDeferred<Boolean>()
         coEvery { unlockWithPin.resetUiPinAttempts() } coAnswers { reset.await() }
         coEvery { getPinLockStatus() } returns PinLockStatus(lockedUntil = Instant.EPOCH)
         val vm = viewModel(DataProtectionLevel.DEVICE)
-        coEvery { getPinLockStatus() } returns PinLockStatus.UNLIMITED
-
         vm.onBiometricSucceeded()
+        vm.onShown()
         assertThat(vm.uiState.value.inProgress).isTrue()
         vm.onPinEntered(PIN)
         coVerify(exactly = 0) { unlockWithPin(PIN) }
         reset.complete(false)
-        assertThat(vm.uiState.value.status).isEqualTo(PinLockStatus.UNLIMITED)
         assertThat(vm.uiState.value.inProgress).isFalse()
-        assertThat(vm.uiState.value.error).isEqualTo(PinLockError.StorageError)
-        assertThat(withTimeoutOrNull(1) { vm.events.first() }).isNull()
-
-        coEvery { unlockWithPin.resetUiPinAttempts() } returns true
-        vm.onBiometricSucceeded()
         assertThat(vm.events.first()).isEqualTo(PinLockEvent.Unlocked)
+        coVerify(exactly = 1) { unlockWithPin.resetUiPinAttempts() }
     }
 
     @Test

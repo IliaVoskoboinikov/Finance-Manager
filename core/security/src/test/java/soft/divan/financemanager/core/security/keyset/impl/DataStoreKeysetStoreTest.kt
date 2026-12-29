@@ -101,11 +101,11 @@ class DataStoreKeysetStoreTest {
 
     @Test
     fun `attempts live apart from the keyset`() = runTest {
-        store.writeAttempts(PinAttempts(failures = 5, lockoutMillis = 100, lockoutStartedAtElapsed = 50))
+        store.writeAttempts(PinAttempts(5, 100, 50, bootCount = 7))
 
         store.write(pinKeyset())
 
-        assertThat(store.readAttempts()).isEqualTo(PinAttempts(5, 100, 50))
+        assertThat(store.readAttempts()).isEqualTo(PinAttempts(5, 100, 50, bootCount = 7))
     }
 
     @Test

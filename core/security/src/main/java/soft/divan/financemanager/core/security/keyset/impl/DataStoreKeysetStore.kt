@@ -79,7 +79,8 @@ class DataStoreKeysetStore @Inject constructor(
         return PinAttempts(
             failures = prefs[PIN_FAILURES] ?: 0,
             lockoutMillis = prefs[PIN_LOCKOUT_MILLIS] ?: 0,
-            lockoutStartedAtElapsed = prefs[PIN_LOCKOUT_STARTED_AT] ?: 0
+            lockoutStartedAtElapsed = prefs[PIN_LOCKOUT_STARTED_AT] ?: 0,
+            bootCount = prefs[PIN_BOOT_COUNT]
         )
     }
 
@@ -88,6 +89,8 @@ class DataStoreKeysetStore @Inject constructor(
             prefs[PIN_FAILURES] = attempts.failures
             prefs[PIN_LOCKOUT_MILLIS] = attempts.lockoutMillis
             prefs[PIN_LOCKOUT_STARTED_AT] = attempts.lockoutStartedAtElapsed
+            val boot = attempts.bootCount
+            if (boot == null) prefs.remove(PIN_BOOT_COUNT) else prefs[PIN_BOOT_COUNT] = boot
             LEGACY_ATTEMPT_KEYS.forEach { prefs.remove(it) }
         }
     }
@@ -121,6 +124,7 @@ class DataStoreKeysetStore @Inject constructor(
         val PIN_FAILURES = intPreferencesKey("pin_failures")
         val PIN_LOCKOUT_MILLIS = longPreferencesKey("pin_lockout_millis")
         val PIN_LOCKOUT_STARTED_AT = longPreferencesKey("pin_lockout_started_elapsed")
+        val PIN_BOOT_COUNT = intPreferencesKey("pin_boot_count")
 
         /**
          * Пауза по часам системы — из сборок до монотонного отсчёта. Не читается: перевод часов

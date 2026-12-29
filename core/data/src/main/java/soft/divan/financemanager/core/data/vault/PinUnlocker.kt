@@ -35,7 +35,14 @@ class PinUnlocker @Inject constructor(
     }
 
     /** Сколько попыток осталось и не запрещён ли ввод сейчас. */
-    suspend fun pinLockout(): PinLockout = core.exclusive { lockout(core.store.readAttempts()) }
+    suspend fun pinLockout(): PinLockout = core.exclusive { lockout(readAttempts()) }
+
+    private suspend fun readAttempts(): PinAttempts {
+        val stored = core.store.readAttempts()
+        val restored = policy.restore(stored)
+        if (restored != stored) core.store.writeAttempts(restored)
+        return restored
+    }
 
     private suspend fun checkPin(pin: CharArray): VaultPinResult {
         val keyset = core.readKeysetOrNull()
@@ -47,7 +54,7 @@ class PinUnlocker @Inject constructor(
     }
 
     private suspend fun checkAttempts(keyset: Keyset, pin: CharArray): VaultPinResult {
-        val attempts = core.store.readAttempts()
+        val attempts = readAttempts()
         return when {
             // Десятая ошибка паузы не ставит — дальше только стирание
             policy.isExhausted(attempts) -> VaultPinResult.Exhausted
