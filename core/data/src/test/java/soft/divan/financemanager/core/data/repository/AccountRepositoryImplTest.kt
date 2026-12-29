@@ -4,6 +4,7 @@ import soft.divan.financemanager.core.domain.model.DemoMode
 import soft.divan.financemanager.core.domain.model.DemoConfig
 import soft.divan.financemanager.core.domain.model.CurrencySymbol
 import io.mockk.coEvery
+import soft.divan.financemanager.core.data.mapper.toDomain
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
@@ -106,9 +107,11 @@ class AccountRepositoryImplTest {
     fun `demo reads accounts without scheduling remote pulls`() = runTest {
         val demo = DemoConfig(DemoMode.Public)
         val repo = repository(demo)
-        every { localDataSource.getAll() } returns flowOf(emptyList())
-        repo.getAll().first()
-        repo.getAllIncludingArchived().first()
+        val row = entity().copy(currencyId = CurrencySymbol.USD.id)
+        every { localDataSource.getAll() } returns flowOf(listOf(row))
+        val expected = DomainResult.Success(listOf(row.toDomain()))
+        assertThat(repo.getAll().first()).isEqualTo(expected)
+        assertThat(repo.getAllIncludingArchived().first()).isEqualTo(expected)
         appCoroutineContext.runAll()
         coVerify(exactly = 0) { syncManager.pullServerData() }
     }

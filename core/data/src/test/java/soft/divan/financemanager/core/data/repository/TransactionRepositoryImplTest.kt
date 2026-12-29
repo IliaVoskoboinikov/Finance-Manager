@@ -161,6 +161,12 @@ class DemoTransactionRepositoryTest : TransactionRepositoryFixture() {
         val usd = rub.copy(currencyId = CurrencySymbol.USD.id)
         assertThat(repo.create(usd)).isEqualTo(DomainResult.Success(Unit))
         assertThat(repo.update(usd)).isEqualTo(DomainResult.Success(Unit))
+        coVerify(exactly = 1) {
+            localDataSource.insert(match { it.currencyId == CurrencySymbol.USD.id })
+        }
+        coVerify(exactly = 1) {
+            localDataSource.update(match { it.currencyId == CurrencySymbol.USD.id })
+        }
     }
 
     @Test
