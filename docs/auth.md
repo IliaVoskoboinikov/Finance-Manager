@@ -1,29 +1,27 @@
-# Авторизация и управление сессией
+# Authentication and session management
 
-Этот документ описывает, как в **Finance Manager** устроены сессия пользователя и JWT-токены:
-стейт-машина сессии, работа сетевого слоя с токенами, их хранение и реакция навигации на
-смену статуса.
+**English** · [Русский](auth.ru.md)
 
-## Цели
+How Finance Manager manages user sessions and JWTs, including state transitions, network requests, token storage and navigation.
 
-- Один источник истины о сессии, который одинаково видят UI, навигация и сетевой слой.
-- Сетевые интерцепторы получают токен синхронно, без чтения DataStore на каждый запрос.
-- Гость и неавторизованный пользователь не ходят в бизнес-API.
-- Истечение сессии в любой момент (в том числе во время фонового синка) приводит к одному и
-  тому же результату: токены и приватные данные стёрты, пользователь на экране входа.
-- Токены не хранятся на диске в открытом виде.
+## Goals
 
-## Общая схема
+- Share a single session state across UI, navigation and networking.
+- Make the current token available synchronously to interceptors without reading DataStore on each request.
+- Block guests and unauthenticated users from business APIs.
+- On session expiry, including during background sync, clear tokens and private data and return to sign-in.
+- Keep tokens encrypted on disk.
 
-Сессией владеет `:core:auth`, но в сценарии участвуют несколько модулей:
+## Overview
 
-- `:core:auth` — стейт-машина `AuthStateHolder`, хранилища токенов и статуса, `AuthManager`
-  (рефреш), `TokenAuthenticator`, `GuestAccessInterceptor`, `AuthApiService`;
-- `:core:security` — `CryptoManager` (шифрование токенов);
-- `:core:network` — сборка OkHttp/Retrofit и `AuthInterceptor`;
-- `:core:data` — `AuthRepositoryImpl`: вызывает Auth API и отправляет события в стейт-машину;
-- `:feature:auth:impl` — экраны входа и профиля, `AuthViewModel`;
-- `:app` — `RootNavDisplay`, корневой back stack.
+`:core:auth` owns the session. Several modules participate.
+
+- `:core:auth` — `AuthStateHolder`, token and status storage, `AuthManager` for refresh, `TokenAuthenticator`, `GuestAccessInterceptor` and `AuthApiService`.
+- `:core:security` — `CryptoManager` encrypts tokens.
+- `:core:network` — OkHttp/Retrofit configuration and `AuthInterceptor`.
+- `:core:data` — `AuthRepositoryImpl` calls the auth API and sends events to the state machine.
+- `:feature:auth:impl` — sign-in and profile screens and `AuthViewModel`.
+- `:app` — `RootNavDisplay` and the root back stack.
 
 ```mermaid
 flowchart TB
@@ -37,7 +35,7 @@ flowchart TB
 
     subgraph AUTH[":core:auth"]
       Holder["AuthStateHolder\n(StateFlow + Mutex)"]
-      Manager["AuthManager\n(рефреш, single-flight)"]
+      Manager["AuthManager\n(refresh, single-flight)"]
       Store["Token/SessionLocalDataSource\n(DataStore)"]
     end
 
@@ -46,8 +44,8 @@ flowchart TB
     end
 
     subgraph NET[":core:network"]
-      Main["основной OkHttp/Retrofit\n(бизнес-API)"]
-      Base["базовый OkHttp/Retrofit\n(только AuthApiService)"]
+      Main["main OkHttp/Retrofit\n(business API)"]
+      Base["base OkHttp/Retrofit\n(AuthApiService only)"]
     end
 
     subgraph APP[":app"]
@@ -59,7 +57,7 @@ flowchart TB
     VM --> Repo
     Repo -->|"login / register / oauth / logout"| Base
     Repo -->|"sendEvent"| Holder
-    Holder -->|"персистентная копия"| Store
+    Holder -->|"persistent copy"| Store
     Store -->|"encrypt / decrypt"| Crypto
     Holder -->|"clearUserData()"| DB
     Main -->|"currentSessionState()"| Holder
@@ -69,340 +67,247 @@ flowchart TB
     Root -->|"observeStatus()"| Holder
 ```
 
-## 1. Состояния и модели
+## 1. Status and models
 
 ### `AuthStatus`
 
-Перечисление `AUTHORIZED`, `GUEST`, `UNAUTHORIZED`. Именно его видят UI и навигация, и именно
-оно сохраняется в DataStore.
+The UI and navigation observe `AUTHORIZED`, `GUEST` and `UNAUTHORIZED`. DataStore persists this enum.
 
 ### `SessionState`
 
-Атомарный снимок сессии: статус и токены читаются одним значением, поэтому интерцептор не
-может увидеть «статус уже `AUTHORIZED`, а токена ещё нет».
+The status and tokens form a single atomic snapshot. An interceptor cannot see `AUTHORIZED` before the tokens are available.
 
-- `Authorized(accessToken, refreshToken)` — наличие токенов гарантировано типом.
-- `Guest` — локальный режим: данные только на устройстве, сеть закрыта.
-- `Unauthorized` — сессии нет. Это же значение по умолчанию до восстановления с диска.
+- `Authorized(accessToken, refreshToken)` guarantees both tokens through the type.
+- `Guest` keeps data on the device and blocks network access.
+- `Unauthorized` means no session. This is the default before restoration.
 
 ### `AuthEvent`
 
-Изменить сессию можно только событием через `AuthStateProvider.sendEvent(...)`:
-`OnLoginSuccess`, `OnLogout`, `OnSessionExpired`, `OnEnterAsGuest`, `OnClearData`.
+Only `AuthStateProvider.sendEvent(...)` can change the session. Events include `OnLoginSuccess`, `OnLogout`, `OnSessionExpired`, `OnEnterAsGuest` and `OnClearData`.
 
-`AuthStateProvider` — интерфейс, через который с сессией работают все остальные модули:
-`observeStatus()` (реактивный статус), `currentStatus()` / `currentSessionState()`
-(синхронное чтение для интерцепторов) и `sendEvent(...)`.
+Modules use `AuthStateProvider` for reactive `observeStatus()`, synchronous `currentStatus()` and `currentSessionState()` in interceptors, and `sendEvent(...)`.
 
-## 2. Стейт-машина (`AuthStateHolder`)
+## 2. State machine (`AuthStateHolder`)
 
-`AuthStateHolder` — singleton-реализация `AuthStateProvider` и единственный источник истины о
-сессии. `GetAuthStatusUseCase` тоже читает статус отсюда, а не из DataStore.
+`AuthStateHolder` is the singleton implementation of `AuthStateProvider` and the session source of truth. `GetAuthStatusUseCase` reads it directly.
 
-### Принципы
+### Principles
 
-1. **Memory-first.** Текущее состояние хранится в `MutableStateFlow<SessionState>`. При
-   переходе сначала обновляется оно, затем идёт запись в DataStore (токены шифруются через
-   `CryptoManager`) и очистка БД. Запись при этом не «фоновая»: она выполняется внутри того же
-   `sendEvent` и ожидается. Единственное исключение из порядка — вход из гостя без слияния:
-   локальные данные стираются *до* переключения сессии.
-2. **`sendEvent` — suspend.** Вызывающий код (репозиторий, `AuthManager`) продолжает работу
-   только после завершения всех побочных эффектов, включая `DatabaseCleanupManager.clearUserData()`.
-3. **`Mutex`.** Переходы выполняются строго по одному, параллельные события не перемешивают
-   свои побочные эффекты.
-4. **Синхронное чтение.** `currentStatus()` / `currentSessionState()` читают `StateFlow.value`.
-   `StateFlow` потокобезопасен, отдельный диспетчер для чтения не нужен: интерцептор на
-   потоке OkHttp получает токен из памяти без похода в DataStore. Сам `sendEvent` выполняется в
-   контексте вызывающего (`viewModelScope` или `runBlocking` аутентификатора). `Main.immediate`
-   используется только в `@ApplicationScope`, где запускается восстановление при холодном
-   старте.
-5. **Холодный старт.** Пока сессия восстанавливается из DataStore, в памяти лежит дефолтный
-   `Unauthorized`, который не отражает реальную сессию. Поэтому:
-   - `observeStatus()` начинает эмитить только после восстановления, и навигация не
-     перебрасывает авторизованного пользователя на экран входа;
-   - синхронные `currentStatus()` / `currentSessionState()` один раз ждут восстановления через
-     `runBlocking`. Это допустимо только на фоновых потоках OkHttp. С главного потока до
-     завершения восстановления их вызывать нельзя: восстановление идёт на `Main.immediate`, и
-     заблокированный главный поток его не дождётся.
-6. **Fail-closed при восстановлении.** Статус `AUTHORIZED` без обоих токенов (токен не
-   расшифровался, запись прервалась между шагами) восстанавливается как `Unauthorized`.
+1. **Memory first.** Update `MutableStateFlow<SessionState>` first, then persist in DataStore, encrypt tokens with `CryptoManager` and clean up the database. Persistence is awaited inside `sendEvent`. When a guest signs in without merging, local data is wiped before switching sessions.
+2. **Suspension.** The repository or `AuthManager` waits for all effects, including `DatabaseCleanupManager.clearUserData()`.
+3. **Mutex.** Transitions run one at a time to prevent interleaved effects.
+4. **Synchronous reads.** `currentStatus()` and `currentSessionState()` read thread-safe `StateFlow.value`. OkHttp gets tokens from memory without a dispatcher switch. `sendEvent` runs in the caller's context (`viewModelScope` or the authenticator's `runBlocking`). Cold-start restoration runs on `Main.immediate` in `@ApplicationScope`.
+5. **Cold start.** The default `Unauthorized` state does not reflect the persisted session during restoration. `observeStatus()` waits for restoration before emitting to prevent a false redirect. Synchronous reads wait once through `runBlocking` on OkHttp background threads. Never call them on the main thread during restoration. Blocking it would prevent `Main.immediate` from completing.
+6. **Fail closed.** Restore `AUTHORIZED` as `Unauthorized` if either token is unavailable after a decryption failure or interrupted write.
 
-### Диаграмма состояний
+### State diagram
 
-Стейт-машина не проверяет исходное состояние: любое событие принимается в любом состоянии.
-На диаграмме — переходы, которые реально использует приложение.
+The machine accepts every event from every state. The diagram shows transitions used by the app.
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Unauthorized : нет сессии или токены не расшифровались
-    [*] --> Guest : восстановлено из DataStore
-    [*] --> Authorized : восстановлено из DataStore
+    [*] --> Unauthorized : no session or token decryption failed
+    [*] --> Guest : restored from DataStore
+    [*] --> Authorized : restored from DataStore
 
     Unauthorized --> Authorized : OnLoginSuccess
     Guest --> Authorized : OnLoginSuccess
-    Authorized --> Authorized : OnLoginSuccess (рефреш)
+    Authorized --> Authorized : OnLoginSuccess (refresh)
     Unauthorized --> Guest : OnEnterAsGuest
     Authorized --> Guest : OnLogout(shouldClearData = false)
     Authorized --> Unauthorized : OnLogout(shouldClearData = true)
     Authorized --> Unauthorized : OnSessionExpired
 ```
 
-### Матрица переходов
+### Transition matrix
 
-| Событие (`AuthEvent`) | Кто отправляет | Итоговое состояние | Побочные эффекты |
-| :--- | :--- | :--- | :--- |
-| **`OnLoginSuccess`** | `AuthRepositoryImpl` (логин, регистрация, Яндекс); `AuthManager` (рефреш) | `Authorized` | Если предыдущий статус `GUEST` и `shouldMergeData = false` — сначала `clearUserData()`. Затем токены и статус `AUTHORIZED` записываются в DataStore. |
-| **`OnLogout(shouldClearData)`** | `AuthRepositoryImpl.logout` | `true` → `Unauthorized`, `false` → `Guest` | Токены удаляются всегда. При `true` дополнительно `clearUserData()`. Статус сохраняется в DataStore. |
-| **`OnSessionExpired`** | `AuthManager`, когда refresh вернул 401/403 | `Unauthorized` | Удаление токенов, `clearUserData()`, статус `UNAUTHORIZED`. |
-| **`OnEnterAsGuest`** | `AuthRepositoryImpl.loginAsGuest` | `Guest` | Удаление токенов. Локальные данные остаются. |
-| **`OnClearData`** | `AuthRepositoryImpl.clearUserData` | *без изменений* | Только `DatabaseCleanupManager.clearUserData()`. |
+| Event | Sender | Result | Side effects |
+|---|---|---|---|
+| `OnLoginSuccess` | `AuthRepositoryImpl` for login, registration and Yandex, `AuthManager` for refresh | `Authorized` | If previously `GUEST` and `shouldMergeData = false`, call `clearUserData()` first. Save tokens and `AUTHORIZED` in DataStore. |
+| `OnLogout(shouldClearData)` | `AuthRepositoryImpl.logout` | `true` → `Unauthorized`, `false` → `Guest` | Always delete tokens. On `true` also call `clearUserData()`. Persist status. |
+| `OnSessionExpired` | `AuthManager` after 401/403 on refresh | `Unauthorized` | Delete tokens, call `clearUserData()` and persist `UNAUTHORIZED`. |
+| `OnEnterAsGuest` | `AuthRepositoryImpl.loginAsGuest` | `Guest` | Delete tokens and keep local data. |
+| `OnClearData` | `AuthRepositoryImpl.clearUserData` | Unchanged | Only `DatabaseCleanupManager.clearUserData()`. |
 
-`clearUserData()` удаляет транзакции и счета, но не категории: они системные и приходят из
-предзаполненной БД.
+`clearUserData()` removes transactions and accounts while retaining the system categories from the prepopulated database.
 
-### Слияние гостевых данных при входе
+### Merging guest data at sign-in
 
-Ветка «вход из гостя со стиранием данных» внутри `OnLoginSuccess` есть в контракте, но UI её
-сейчас не использует. `AuthViewModel` всегда входит с `shouldMergeData = true`, а решение о
-слиянии принимает *после* успешного входа:
+1. Record whether the user was a guest.
+2. Send `OnLoginSuccess(shouldMergeData = true)`. The session becomes `Authorized` and local data remains.
+3. Show the merge dialog for former guests. Declining sends a separate `OnClearData` event.
+4. Perform initial synchronization (`SyncCoordinator.syncAll()`), then navigate to the main screen.
 
-1. Перед входом запоминается, был ли пользователь гостем.
-2. Вход → `OnLoginSuccess(shouldMergeData = true)` → `Authorized`, локальные данные целы.
-3. Если пользователь был гостем, показывается диалог слияния. Ответ «не объединять»
-   отправляет отдельное событие `OnClearData`.
-4. Первичный синк (`SyncCoordinator.syncAll()`), затем переход на главный экран.
+Refresh also sends `OnLoginSuccess` with `shouldMergeData = true`. The status remains `AUTHORIZED`, so `observeStatus()` emits nothing due to `distinctUntilChanged`.
 
-Рефреш тоже отправляет `OnLoginSuccess` с `shouldMergeData = true`. Статус при этом не
-меняется (`AUTHORIZED` → `AUTHORIZED`), и `observeStatus()` ничего не эмитит: в нём стоит
-`distinctUntilChanged`.
+## 3. Network layer
 
-## 3. Сетевой слой
+### Two OkHttp clients and two Retrofit instances
 
-### Два OkHttp-клиента и два Retrofit
+`NetworkProviderModule` in `:core:network` builds both clients.
 
-Оба клиента собираются в `:core:network` (`NetworkProviderModule`).
+1. The main client handles business APIs. It chains `NetworkConnectionInterceptor` → `GuestAccessInterceptor` → `AuthInterceptor` → `RetryInterceptor` (5xx retries) → logging, with `TokenAuthenticator` and HTTP caching.
+2. The base client (`@BaseRetrofitQualifier`) serves `AuthApiService` only (`api/v1/auth/register`, `login`, `oauth/yandex`, `refresh` and `logout`). It checks connectivity and logs without authorization interceptors.
 
-1. **Основной** — для всех бизнес-API. Цепочка: `NetworkConnectionInterceptor` →
-   `GuestAccessInterceptor` → `AuthInterceptor` → `RetryInterceptor` (повторы на 5xx) →
-   логирование. Плюс `TokenAuthenticator` и HTTP-кэш.
-2. **Базовый** (`@BaseRetrofitQualifier`) — только для `AuthApiService`
-   (`api/v1/auth/register`, `login`, `oauth/yandex`, `refresh`, `logout`). В нём только проверка
-   сети и логирование, без интерцепторов авторизации.
-
-Базовый клиент нужен по двум причинам:
-
-- **Нет рекурсии при рефреше.** Если бы `refresh` шёл через основной клиент, его 401 снова
-  вызвал бы `TokenAuthenticator`, а тот ждал бы `Mutex` рефреша, который сам же и держит.
-- **Вход возможен без сессии.** Логин и регистрация выполняются в статусе `GUEST` или
-  `UNAUTHORIZED`, а `GuestAccessInterceptor` основного клиента такие запросы блокирует.
+The base client prevents recursion. A 401 on `refresh` through the main client would invoke `TokenAuthenticator` again while the refresh already holds its `Mutex`. Login and registration also require access from `GUEST` and `UNAUTHORIZED`, which the main client's `GuestAccessInterceptor` blocks.
 
 ```mermaid
 flowchart LR
-    subgraph MAIN["основной клиент: все API, кроме auth"]
+    subgraph MAIN["main client: all APIs except auth"]
       direction LR
       N1["NetworkConnection"] --> G["GuestAccess"] --> A["AuthInterceptor"] --> R["Retry (5xx)"] --> L1["Logging"]
     end
 
-    subgraph BASE["базовый клиент: AuthApiService"]
+    subgraph BASE["base client: AuthApiService"]
       direction LR
       N2["NetworkConnection"] --> L2["Logging"]
     end
 
-    L1 --> S1(["сервер"])
+    L1 --> S1(["server"])
     S1 -.->|"401"| TA["TokenAuthenticator"]
-    TA -.->|"тот же запрос с новым токеном"| S1
+    TA -.->|"same request with new token"| S1
     TA -->|"refresh"| N2
-    L2 --> S2(["сервер: api/v1/auth/*"])
+    L2 --> S2(["server: api/v1/auth/*"])
 ```
 
-Запрос, который вернул `TokenAuthenticator`, OkHttp повторяет внутри своей follow-up-логики,
-то есть *после* application-интерцепторов. Поэтому `AuthInterceptor` не перезаписывает
-выставленный аутентификатором заголовок.
+OkHttp retries the request from `TokenAuthenticator` in follow-up processing after the application interceptors. `AuthInterceptor` therefore cannot overwrite the new header.
 
 ### `GuestAccessInterceptor`
 
-Пропускает запрос только в статусе `AUTHORIZED`. В `GUEST` бросает
-`GuestModeNetworkBlockedException`, в `UNAUTHORIZED` — `UnauthorizedNetworkBlockedException`.
-Оба исключения — подклассы `IOException`, поэтому OkHttp и Retrofit корректно пробрасывают
-их вызывающему. `safeApiCall` в `:core:data` превращает их в `DomainError.GuestModeBlocked` и
-`DomainError.Unauthorized`. Так гостевой режим блокирует и синк.
+Only `AUTHORIZED` passes. `GUEST` throws `GuestModeNetworkBlockedException` and `UNAUTHORIZED` throws `UnauthorizedNetworkBlockedException`. Both extend `IOException` so OkHttp and Retrofit propagate them. `safeApiCall` in `:core:data` maps them to `DomainError.GuestModeBlocked` and `DomainError.Unauthorized`. Guest mode also blocks sync.
 
-Заголовок `X-Allow-Guest: true` снимает блокировку для публичных методов. Сейчас ни один
-Retrofit-интерфейс его не использует.
+`X-Allow-Guest: true` permits public methods. No Retrofit interface currently uses it.
 
 ### `AuthInterceptor`
 
-Берёт access token из памяти (`AuthManager.getAccessToken()` → `currentSessionState()`) и
-добавляет `Authorization: Bearer …`. Ни DataStore, ни `runBlocking` здесь нет, кроме
-однократного ожидания восстановления на холодном старте (см. принцип 5). Если токена нет,
-запрос уходит без заголовка.
+Read the access token from memory via `AuthManager.getAccessToken()` → `currentSessionState()` and add `Authorization: Bearer …`. No DataStore read or `runBlocking` is needed except the initial cold-start wait. Without a token, omit the header.
 
-### `TokenAuthenticator` и рефреш
+### `TokenAuthenticator` and token refresh
 
-OkHttp вызывает `TokenAuthenticator` на 401 основного клиента. API `Authenticator`
-синхронный, поэтому здесь `runBlocking` неизбежен. Он выполняется на потоке OkHttp, не на
-главном. Число повторов одного запроса ограничено заголовком `Retry-Attempt`: не больше 5.
+OkHttp invokes `TokenAuthenticator` for 401 on the main client. The synchronous `Authenticator` API requires `runBlocking` on an OkHttp thread. `Retry-Attempt` limits retries to five.
 
-`AuthManager.refreshTokenIfNeeded(oldToken)` работает как single-flight. Под собственным
-`Mutex` он сравнивает токен, с которым ушёл упавший запрос, с текущим в стейте. Если токен уже
-другой, рефреш выполнил параллельный запрос, и сеть не нужна.
+`AuthManager.refreshTokenIfNeeded(oldToken)` implements single-flight refresh. Under its `Mutex` it compares the failed request's token with the current one. A different token means a concurrent request already refreshed it.
 
 ```mermaid
 sequenceDiagram
-    participant OK as OkHttp (основной клиент)
+    participant OK as OkHttp (main client)
     participant TA as TokenAuthenticator
     participant AM as AuthManager
     participant SH as AuthStateHolder
-    participant API as AuthApiService (базовый клиент)
+    participant API as AuthApiService (base client)
 
-    OK->>TA: 401 на запрос с токеном T
-    TA->>AM: refreshTokenIfNeeded(T) через runBlocking
-    Note over AM: Mutex: рефреши выполняются по одному
+    OK->>TA: 401 on request using token T
+    TA->>AM: refreshTokenIfNeeded(T) via runBlocking
+    Note over AM: Mutex: one refresh at a time
     AM->>SH: currentSessionState()
-    alt сессия не Authorized
+    alt session not Authorized
         AM-->>TA: null
-    else в стейте уже другой токен (рефреш сделал другой запрос)
-        AM-->>TA: токен из стейта
-    else в стейте всё ещё T
+    else another request already refreshed the token
+        AM-->>TA: current token
+    else current token is still T
         AM->>API: refresh(refreshToken)
         alt 2xx
             AM->>SH: sendEvent(OnLoginSuccess, shouldMergeData = true)
-            AM-->>TA: новый access token
-        else 401 или 403
+            AM-->>TA: new access token
+        else 401 or 403
             AM->>SH: sendEvent(OnSessionExpired)
             AM-->>TA: null
         else IOException
-            AM-->>TA: исключение пробрасывается, сессия не трогается
-        else прочие ошибки
-            AM-->>TA: null, сессия не трогается
+            AM-->>TA: propagate exception, keep session
+        else other errors
+            AM-->>TA: null, keep session
         end
     end
-    TA-->>OK: повтор с новым токеном или null (запрос завершится 401)
+    TA-->>OK: retry with new token or null (request ends with 401)
 ```
 
-Сессию завершает только явный отказ сервера (401/403 на `refresh`). Сетевой сбой — нет:
-офлайн-приложение не должно разлогинивать пользователя в метро.
+Only a 401 or 403 from `refresh` expires the session. A network failure must allow offline use.
 
-Порядок блокировок всегда один: `AuthManager.mutex` → `AuthStateHolder.mutex` (`sendEvent`
-внутри рефреша). Обратного пути нет, поэтому взаимной блокировки тоже нет.
+The lock order is always `AuthManager.mutex` → `AuthStateHolder.mutex` via `sendEvent` during refresh. There is no reverse path.
 
-## 4. Хранение токенов и KeyStore
+## 4. Token storage and Keystore
 
-### Где лежат данные
+### Data location
 
-| DataStore | Ключи | Содержимое |
-| :--- | :--- | :--- |
-| `token_preferences` | `access_token`, `refresh_token` | Токены, зашифрованные `CryptoManager` |
-| `session_preferences` | `auth_status` | Имя `AuthStatus` в открытом виде (не секрет) |
+| DataStore | Keys | Contents |
+|---|---|---|
+| `token_preferences` | `access_token`, `refresh_token` | Encrypted tokens via `CryptoManager` |
+| `session_preferences` | `auth_status` | Plaintext `AuthStatus` name, which is not secret |
 
-### Как шифруется
+### Encryption
 
-`AndroidCryptoManager` из `:core:security`:
+`AndroidCryptoManager` in `:core:security` uses:
 
-- `AES/GCM/NoPadding`, ключ AES-256 в `AndroidKeyStore`;
-- для каждого токена свой ключ (alias `access_token_alias` / `refresh_token_alias`). Ключ
-  создаётся при первом шифровании;
-- случайный IV на каждое шифрование (12 байт), тег аутентичности 128 бит. На диск пишется
-  Base64 от `IV ‖ шифротекст ‖ тег`;
-- ключ не привязан к аутентификации пользователя (`setUserAuthenticationRequired(false)`):
-  токены нужны фоновому синку без участия пользователя. StrongBox не запрашивается.
+- `AES/GCM/NoPadding` with AES-256 keys in `AndroidKeyStore`.
+- Separate aliases `access_token_alias` and `refresh_token_alias`, created on first use.
+- A random 12-byte IV for each encryption and a 128-bit authentication tag. Storage contains Base64 of `IV ‖ ciphertext ‖ tag`.
+- `setUserAuthenticationRequired(false)` for unattended background sync. StrongBox is not requested.
 
-GCM проверяет целостность: подменённый или повреждённый шифротекст не расшифруется.
-Любая ошибка расшифровки трактуется как «токена нет», и сессия восстанавливается как
-`Unauthorized` (fail-closed). Если ключ в KeyStore недоступен, `AndroidCryptoManager`
-пересоздаёт его. Старые токены тогда тоже не расшифруются, и это равносильно выходу.
+GCM rejects tampered or damaged ciphertext. Decryption failures count as missing tokens and restore `Unauthorized`. If a Keystore key is unavailable, `AndroidCryptoManager` recreates it. The old tokens can no longer be decrypted, effectively signing the user out.
 
-### От чего это защищает, а от чего нет
+### Protection and limitations
 
-Ключевой материал **неэкспортируемый**: он живёт в системном KeyStore (на большинстве
-устройств — в TEE) и в процесс приложения не попадает. Поэтому:
+Non-exportable key material remains in the system Keystore, typically in a TEE, outside the application process. A copied DataStore file, backup or storage image cannot reveal tokens without the original device's key. On a new device the user sees the login screen.
 
-- **Защищает** от чтения токенов из скопированного файла DataStore: бэкап, перенос данных
-  на другое устройство, снятый образ хранилища. Без ключа на *этом* устройстве шифротекст
-  бесполезен.
-  На новом устройстве ключа нет, и пользователь просто увидит экран входа.
-- **Не защищает** на root-устройстве и при выполнении кода в процессе приложения. KeyStore
-  не даёт *извлечь* ключ, но разрешает им *пользоваться* любому коду с UID приложения.
-  Атакующий с root может действовать от имени приложения и попросить KeyStore расшифровать
-  токены, а подтверждения пользователем ключ не требует. Кроме того, на время сессии
-  расшифрованные токены лежат в памяти процесса (`SessionState.Authorized`).
+Root access or code running under the app UID can still use the key through Keystore without user confirmation. Decrypted tokens also remain in process memory during a session (`SessionState.Authorized`). Encryption protects copied storage files against disclosure. It cannot secure a compromised device or process.
 
-Итого: шифрование закрывает утечку файлов хранилища, но не компрометацию устройства или
-процесса.
+`:feature:security` also uses `CryptoManager` for the PIN hash.
 
-Тот же `CryptoManager` используется в `:feature:security` для хэша PIN-кода.
+## 5. Navigation and UI
 
-## 5. Навигация и UI
+`RootNavDisplay` in `:app` observes `GetAuthStatusUseCase` → `AuthStateProvider.observeStatus()`. See [Navigation 3](./navigation3.md#5-root-back-stack).
 
-Корневой back stack (`RootNavDisplay` в `:app`, Navigation 3) подписан на
-`GetAuthStatusUseCase` → `AuthStateProvider.observeStatus()`. Подробно про корневой стек —
-[`navigation3.md`](./navigation3.md), раздел «Корневой back stack».
+| Situation | Action |
+|---|---|
+| Splash ends with `UNAUTHORIZED` | `replaceAll(AuthKey)` |
+| Splash ends with `AUTHORIZED` or `GUEST` | `replaceAll(MainKey)` |
+| Login after initial sync or guest entry on `AuthKey` | `replaceAll(MainKey)` |
+| Status becomes `UNAUTHORIZED` | `replaceAll(AuthKey)` via `LaunchedEffect` |
+| Status becomes `GUEST` after logout without wipe | Keep navigation and local data |
 
-| Ситуация | Что происходит |
-| :--- | :--- |
-| Splash закончился, статус `UNAUTHORIZED` | `replaceAll(AuthKey)` |
-| Splash закончился, статус `AUTHORIZED` или `GUEST` | `replaceAll(MainKey)` |
-| На `AuthKey`: успешный вход (после первичного синка) или вход гостем | `replaceAll(MainKey)` |
-| Статус стал `UNAUTHORIZED` в любой момент | `replaceAll(AuthKey)`, реактивно через `LaunchedEffect` |
-| Статус стал `GUEST` (выход без очистки данных) | Навигация не меняется: пользователь остаётся в приложении с локальными данными |
+Status changes drive root stack resets. Logout with cleanup and `OnSessionExpired` during background sync both replace the entire stack, including `MainKey` and its tabs, with sign-in. If the UI is absent, persisted `UNAUTHORIZED` sends the next splash to `AuthKey`.
 
-Корневой стек сбрасывается по факту смены статуса, а не по конкретному сценарию. Поэтому выход
-с очисткой данных и `OnSessionExpired` из фонового запроса (например, синка) обрабатываются
-одинаково: весь стек, включая `MainKey` со стеками вкладок, заменяется экраном входа. Если в
-момент истечения сессии UI не запущен, статус `UNAUTHORIZED` уже сохранён, и при следующем
-запуске splash отправит на `AuthKey`.
+Guest sign-in from Profile goes from `ProfileKey` to `ProfileAuthKey` inside the Settings tab. Success calls `back(from = ProfileAuthKey)` without resetting the root stack.
 
-Гость входит повторно из профиля: `ProfileKey` → `ProfileAuthKey`. Это экран входа внутри
-стека вкладки «Настройки»; после успеха выполняется `back(from = ProfileAuthKey)`, корневой
-стек не трогается.
+## Limitations
 
-## Ограничения
+- `POST api/v1/auth/logout` uses the base client without `Authorization`. Local logout ignores the response. If server revocation requires a token, the server session stays open. See [FM-101](https://github.com/IliaVoskoboinikov/Finance-Manager/issues/101).
+- Refresh converts `null` tokens to `""` without checking emptiness. `AuthRepositoryImpl` rejects empty tokens on login. See [FM-173](https://github.com/IliaVoskoboinikov/Finance-Manager/issues/173).
+- The UI does not call `OnLoginSuccess` with `shouldMergeData = false`. It uses `OnClearData` for the guest merge decision. See [FM-102](https://github.com/IliaVoskoboinikov/Finance-Manager/issues/102).
 
-- `POST api/v1/auth/logout` уходит через базовый клиент, то есть **без** заголовка
-  `Authorization`. Результат запроса игнорируется, локальный выход выполняется в любом
-  случае. Если серверу для отзыва сессии нужен токен, серверная сессия при выходе не
-  закрывается — [FM-101](https://github.com/IliaVoskoboinikov/Finance-Manager/issues/101).
-- Рефреш не проверяет пустые токены в ответе: `null` превращается в `""`. Логин такую проверку
-  делает: `AuthRepositoryImpl` считает пустые токены ошибкой —
-  [FM-173](https://github.com/IliaVoskoboinikov/Finance-Manager/issues/173).
-- Ветка стирания данных в `OnLoginSuccess` (`shouldMergeData = false`) из UI не вызывается.
-  Слияние решается отдельным `OnClearData` (см. «Слияние гостевых данных при входе») —
-  [FM-102](https://github.com/IliaVoskoboinikov/Finance-Manager/issues/102).
+## Related tasks
 
-## Связанные задачи
+See [open authentication issues](https://github.com/IliaVoskoboinikov/Finance-Manager/issues?q=is%3Aissue%20is%3Aopen%20label%3Aarea%3Aauth).
 
-Все открытые задачи по авторизации — [фильтр `area:auth`](https://github.com/IliaVoskoboinikov/Finance-Manager/issues?q=is%3Aissue%20is%3Aopen%20label%3Aarea%3Aauth).
-Кроме перечисленных в «Ограничениях»:
+| Task | Scope |
+|---|---|
+| [FM-161](https://github.com/IliaVoskoboinikov/Finance-Manager/issues/161) | Logout race restores previous user's data |
+| [FM-162](https://github.com/IliaVoskoboinikov/Finance-Manager/issues/162) | Guest merge dialog timing and dismissal |
+| [FM-104](https://github.com/IliaVoskoboinikov/Finance-Manager/issues/104) | Double-counting balances during guest merge |
+| [FM-202](https://github.com/IliaVoskoboinikov/Finance-Manager/issues/202) | Google Play account deletion requirement |
 
-| Задача | О чём |
-| :--- | :--- |
-| [FM-161](https://github.com/IliaVoskoboinikov/Finance-Manager/issues/161) | гонка очистки данных при выходе: данные прошлого пользователя возвращаются |
-| [FM-162](https://github.com/IliaVoskoboinikov/Finance-Manager/issues/162) | диалог слияния гостевых данных: вход до вопроса, зависание при закрытии |
-| [FM-104](https://github.com/IliaVoskoboinikov/Finance-Manager/issues/104) | слияние гостевых данных: двойной учёт баланса |
-| [FM-202](https://github.com/IliaVoskoboinikov/Finance-Manager/issues/202) | удаление аккаунта — требование Google Play |
+## Key files
 
-## Ключевые файлы
-
-| Модуль | Файл | Роль |
-| :--- | :--- | :--- |
-| `core:auth` | `core/auth/.../domain/model/SessionState.kt` | `SessionState` и `AuthEvent` |
-| `core:auth` | `core/auth/.../domain/model/AuthStatus.kt` | Статусы сессии |
-| `core:auth` | `core/auth/.../domain/provider/AuthStateProvider.kt` | Контракт стейт-машины для остальных модулей |
-| `core:auth` | `core/auth/.../data/provider/AuthStateHolder.kt` | Стейт-машина: переходы, восстановление, побочные эффекты |
-| `core:auth` | `core/auth/.../data/authenticator/AuthManager.kt` | Single-flight рефреш, `OnSessionExpired` |
-| `core:auth` | `core/auth/.../data/authenticator/TokenAuthenticator.kt` | Реакция OkHttp на 401, лимит повторов |
-| `core:auth` | `core/auth/.../data/interceptor/GuestAccessInterceptor.kt` | Блокировка сети для `GUEST` / `UNAUTHORIZED` |
-| `core:auth` | `core/auth/.../data/api/AuthApiService.kt` | Эндпоинты `api/v1/auth/*` |
-| `core:auth` | `core/auth/.../data/source/impl/TokenLocalDataSourceImpl.kt` | Зашифрованные токены в DataStore |
-| `core:auth` | `core/auth/.../data/source/impl/SessionLocalDataSourceImpl.kt` | Статус в DataStore |
-| `core:auth` | `core/auth/.../di/AuthProviderModule.kt` | `AuthApiService` на базовом Retrofit, аутентификатор, guest-интерцептор |
-| `core:security` | `core/security/.../impl/AndroidCryptoManager.kt` | AES/GCM на ключах `AndroidKeyStore` |
-| `core:security` | `core/security/.../di/SecurityModule.kt` | `AndroidKeyStore`, `KeyGenerator`, `Cipher` |
-| `core:network` | `core/network/.../di/NetworkProviderModule.kt` | Основной и базовый OkHttp/Retrofit |
-| `core:network` | `core/network/.../interceptor/AuthInterceptor.kt` | `Authorization: Bearer` из памяти |
-| `core:data` | `core/data/.../repository/AuthRepositoryImpl.kt` | Вызовы Auth API → события стейт-машины |
-| `core:data` | `core/data/.../util/safeCall/SafeApiCall.kt` | Блокировки guest/unauth → `DomainError` |
-| `core:database` | `core/database/.../util/DatabaseCleanupManagerImpl.kt` | Удаление счетов и транзакций |
-| `feature:auth` | `feature/auth/impl/.../presenter/viewModel/AuthViewModel.kt` | Вход, диалог слияния, первичный синк, выход |
-| `app` | `app/.../di/AppModule.kt` | `@ApplicationScope` на `Main.immediate` |
-| `app` | `app/.../presenter/navigation/RootNavDisplay.kt` | Сброс корневого стека по статусу |
+| Module | File | Role |
+|---|---|---|
+| `core:auth` | `core/auth/.../domain/model/SessionState.kt` | SessionState and AuthEvent |
+| `core:auth` | `core/auth/.../domain/model/AuthStatus.kt` | Session status |
+| `core:auth` | `core/auth/.../domain/provider/AuthStateProvider.kt` | State machine contract |
+| `core:auth` | `core/auth/.../data/provider/AuthStateHolder.kt` | Transitions, restoration and side effects |
+| `core:auth` | `core/auth/.../data/authenticator/AuthManager.kt` | Single-flight refresh and `OnSessionExpired` |
+| `core:auth` | `core/auth/.../data/authenticator/TokenAuthenticator.kt` | OkHttp 401 handling and retry limit |
+| `core:auth` | `core/auth/.../data/interceptor/GuestAccessInterceptor.kt` | Network blocking for `GUEST` and `UNAUTHORIZED` |
+| `core:auth` | `core/auth/.../data/api/AuthApiService.kt` | `api/v1/auth/*` endpoints |
+| `core:auth` | `core/auth/.../data/source/impl/TokenLocalDataSourceImpl.kt` | Encrypted tokens in DataStore |
+| `core:auth` | `core/auth/.../data/source/impl/SessionLocalDataSourceImpl.kt` | Status in DataStore |
+| `core:auth` | `core/auth/.../di/AuthProviderModule.kt` | Base Retrofit service, authenticator and guest interceptor |
+| `core:security` | `core/security/.../impl/AndroidCryptoManager.kt` | AES/GCM using `AndroidKeyStore` |
+| `core:security` | `core/security/.../di/SecurityModule.kt` | `AndroidKeyStore`, `KeyGenerator` and `Cipher` |
+| `core:network` | `core/network/.../di/NetworkProviderModule.kt` | Main and base OkHttp/Retrofit clients |
+| `core:network` | `core/network/.../interceptor/AuthInterceptor.kt` | In-memory `Authorization: Bearer` |
+| `core:data` | `core/data/.../repository/AuthRepositoryImpl.kt` | Auth API calls and state machine events |
+| `core:data` | `core/data/.../util/safeCall/SafeApiCall.kt` | Guest and unauthorized blocks → `DomainError` |
+| `core:database` | `core/database/.../util/DatabaseCleanupManagerImpl.kt` | Account and transaction cleanup |
+| `feature:auth` | `feature/auth/impl/.../presenter/viewModel/AuthViewModel.kt` | Login, merge dialog, initial sync and logout |
+| `app` | `app/.../di/AppModule.kt` | `@ApplicationScope` on `Main.immediate` |
+| `app` | `app/.../presenter/navigation/RootNavDisplay.kt` | Reset root stack on status changes |

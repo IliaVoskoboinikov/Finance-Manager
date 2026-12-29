@@ -1,18 +1,14 @@
 # `:core:domain`
 
+**English** · [Русский](README.ru.md)
+
 ## Responsibility
 
-Бизнес-логика и модели предметной области приложения.
+Business logic and domain models.
 
-Доступ к локальным данным описан без Android и без ключей: `LocalDataState` (открыты, заперты
-PIN-кодом, ключ утерян), поколение данных (`ObserveLocalDataGenerationUseCase`: растёт при каждом
-стирании), `DataProtectionLevel`, результаты разблокировки и смены защиты,
-репозитории `LocalDataAccessRepository` и `DataProtectionRepository`. Реализации — в
-`:core:data`, дизайн — [docs/encryption.md](../../docs/encryption.md).
+The local data contract is independent of Android and keys. It defines `LocalDataState` (open, PIN-locked or key lost), the data generation (`ObserveLocalDataGenerationUseCase`, incremented on every wipe), `DataProtectionLevel`, unlock and protection-change results and the `LocalDataAccessRepository` and `DataProtectionRepository` interfaces. See `:core:data` for implementations and [encryption](../../docs/encryption.md) for the design.
 
-`utli/UiDateFormatter` переводит `Instant` в строки для экрана в зоне и локали устройства.
-Отдельно он умеет менять у момента дату или время суток (`withDate`, `withTime`). Обратного
-разбора строк в нём нет намеренно: строки обрезаны до минут.
+`utli/UiDateFormatter` formats `Instant` for display using the device's time zone and locale. `withDate` and `withTime` change the date or time separately. The formatter deliberately avoids parsing display strings back because they omit seconds.
 
 ## Module dependency graph
 

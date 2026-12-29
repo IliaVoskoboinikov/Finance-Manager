@@ -1,5 +1,7 @@
 # Security Policy
 
+**English** · [Русский](SECURITY.ru.md)
+
 ## Supported versions
 
 Finance Manager is pre-release. Only the latest commit on `master` and the latest

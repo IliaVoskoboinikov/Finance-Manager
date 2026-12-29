@@ -1,8 +1,10 @@
 # `:feature:transactions-today:impl`
 
+**English** · [Русский](README.ru.md)
+
 ## Responsibility
 
-Отображение и обработка транзакций пользователя за текущий день.
+Displays and manages the user's transactions for the current day.
 
 ## Module dependency graph
 

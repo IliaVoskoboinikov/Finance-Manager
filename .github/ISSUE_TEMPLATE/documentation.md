@@ -1,29 +1,31 @@
 ---
-name: Документация
-about: Неточность, пробел или устаревшее место в README, docs/ или KDoc
+name: Documentation
+about: Incorrect, missing or outdated information in README, docs/ or KDoc
 title: ""
 labels: ["documentation"]
 ---
 
+**English** · [Русский](https://github.com/IliaVoskoboinikov/Finance-Manager/blob/master/.github/translations/documentation.ru.md)
+
+# Documentation
+
 <!--
-Приоритет и область выставляются при разборе доски. Задача на доску попадёт сама, её ключ —
-FM-<номер issue>. Как устроен процесс — docs/task-tracking.md.
-Шаблон markdown, а не форма, как остальные: GitHub засчитывает в community profile только
-markdown-шаблоны issue.
+The board triage sets the priority and area. The issue joins the board automatically as FM-<issue number>.
+See docs/task-tracking.md. GitHub counts Markdown issue templates toward the community profile.
 -->
 
-### Зачем
+### Why
 
-<!-- Что в документации не так и кому это мешает. -->
+<!-- What is wrong with the documentation and who is affected? -->
 
-### Что сделать
+### What to change
 
-<!-- Какие файлы поправить и как. -->
+<!-- Which files need changes and what should change? -->
 
-### Готово, когда
+### Acceptance criteria
 
-<!-- Проверяемые условия. -->
+<!-- List verifiable conditions. -->
 
-### Источник
+### Source
 
-<!-- Откуда задача: заметил при чтении, найдено при работе над FM-N. -->
+<!-- How did you find this? For example, while reading the docs or working on FM-N. -->

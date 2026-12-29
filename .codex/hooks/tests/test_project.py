@@ -1,4 +1,5 @@
 """Validate the project files Codex needs in a fresh checkout."""
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -14,19 +15,51 @@ except ImportError:  # Older system Python on macOS, CI uses Python 3.11+.
         tomllib = None
 
 ROOT = Path(__file__).resolve().parents[3]
+GITHUB_FILES = "https://github.com/IliaVoskoboinikov/Finance-Manager/blob/master/"
+ISSUE_TEMPLATE = Path(".github/ISSUE_TEMPLATE/documentation.md")
+PR_TEMPLATE = Path(".github/pull_request_template.md")
 
 
 class ProjectFiles(unittest.TestCase):
-    def test_relative_markdown_links(self):
-        paths = subprocess.check_output(
+    @classmethod
+    def setUpClass(cls):
+        names = subprocess.check_output(
             ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
             cwd=ROOT, text=True,
         ).split("\0")
-        for path in paths:
+        cls.files = {
+            Path(name): re.sub(
+                r"```.*?```", "", (ROOT / name).read_text(encoding="utf-8"), flags=re.DOTALL
+            )
+            for name in names if name.lower().endswith(".md")
+        }
+
+    def test_bilingual_markdown(self):
+        files = set(self.files)
+        translations = {path for path in files if path.name.endswith(".ru.md")}
+        expected = set()
+        for english in files - translations:
+            russian = english.with_suffix(".ru.md")
+            if english == ISSUE_TEMPLATE:
+                russian = Path(".github/translations/documentation.ru.md")
+            expected.add(russian)
+            with self.subTest(source=english):
+                self.assertIn(russian, files)
+                for source, target in ((english, russian), (russian, english)):
+                    text = self.files[source]
+                    relative = os.path.relpath(target, source.parent)
+                    if source in (Path("README.md"), Path("README.ru.md")):
+                        self.assertIn(f'href="{relative}"', text)
+                    elif source in (ISSUE_TEMPLATE, PR_TEMPLATE):
+                        self.assertIn(f"]({GITHUB_FILES}{target.as_posix()})", text)
+                    else:
+                        self.assertIn(f"]({relative})", text)
+        self.assertEqual(expected, translations)
+
+    def test_relative_markdown_links(self):
+        for path, text in self.files.items():
             source = ROOT / path
-            if source.suffix.lower() != ".md" or not source.is_file():
-                continue
-            for link in re.findall(r"\]\(([^ )\n]+)\)", source.read_text(encoding="utf-8")):
+            for link in re.findall(r"\]\(([^ )\n]+)\)", text):
                 url = urlsplit(link)
                 if url.scheme or url.netloc or not url.path:
                     continue

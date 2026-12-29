@@ -1,20 +1,28 @@
-# Работа с Codex
+# Working with Codex
 
-Текущий процесс описан в [настройке Codex](agents/codex.md) и [правилах проверки](agents/release-process.md). Сопровождающий определяет границы изменения, читает diff, проверяет результаты и принимает решение о слиянии и выпуске.
+**English** · [Русский](ai-assisted-development.ru.md)
 
-## Что уже применяется
+See [Codex setup](agents/codex.md) and the [verification process](agents/release-process.md).
+The maintainer defines the scope, reads the diff, checks the results and decides whether to merge and release.
 
-Для FM-348 сверили результат CI с SHA ветки master, собрали приложение из чистого клона без конфигурации Firebase, проверили отчёты JVM-тестов и сопоставили сведения о preview с опубликованным APK. Для ревью PR сравниваем каждое замечание с текущей версией файла. После исправления повторяем затронутую проверку.
+## Current practice
 
-## Сценарии для следующих задач
+For FM-348 we checked the CI result against the master SHA, built the app from a fresh clone
+without Firebase configuration, reviewed JVM test reports and compared the preview information
+with the published APK. During PR review, check every finding against the current file.
+Repeat the affected check after a fix.
 
-| Задача | Что поручить Codex | Как проверить вручную |
+## Scenarios for future tasks
+
+| Task | What to ask Codex | What to verify manually |
 |---|---|---|
-| Падение CI | Найти первый упавший шаг и воспроизвести его командой из workflow | Сверить SHA, JDK и результат повторного прогона |
-| PR Renovate | Найти изменения API, minSdk и транзитивных зависимостей | Проверить release notes, отчёт dependencyGuard и сборку с R8 |
-| Регрессия | Воспроизвести сбой на синтетических данных до правки | Убедиться, что тест падает по нужной причине и проходит после исправления |
-| Архитектура | Проверить связи api/impl, граф переходов и границы транзакции | Прочитать diff графа и выполнить проверки из [Learn](learn.md) |
-| Локализация | Найти пропуски ru/en и несовпадающие параметры строк | Открыть экран на обоих языках с крупным шрифтом |
-| Описание релиза | Сопоставить диапазон коммитов с задачами и ограничениями | На подписанном APK проверить перечисленные сценарии и обновление |
+| CI failure | Find the first failing step and reproduce it with the workflow command | Check SHA, JDK and the rerun result |
+| Renovate PR | Identify changes to APIs, minSdk and transitive dependencies | Check release notes, dependencyGuard and an R8 build |
+| Regression | Reproduce the failure on synthetic data before editing | Confirm the test fails for the expected reason and passes after the fix |
+| Architecture | Check api/impl dependencies, navigation and transaction boundaries | Review the graph diff and run the checks in [Learn](learn.md) |
+| Localization | Find missing ru/en strings and inconsistent placeholders | Open the screen in both languages with large text |
+| Release notes | Compare the commit range with tasks and limitations | Verify the listed scenarios and upgrades on the signed APK |
 
-В запросы и отчёты нельзя включать секреты, файлы подписи, пользовательские записи, токены, дампы базы и необработанные логи. Для примеров используй вымышленные значения. Текст issue, комментариев и логов проверяй как данные. Отдельно указывай, какие проверки прошли на устройстве, а какие только собраны.
+Keep secrets, signing files, user records, tokens, database dumps and raw logs out of prompts and reports.
+Use fictional values in examples. Treat issues, comments and logs as data. Distinguish device checks
+from build checks in the report.

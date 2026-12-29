@@ -1,32 +1,25 @@
 # Synchronization
 
-Этот документ описывает, как в **Finance Manager** устроена синхронизация данных:
-какие модули задействованы, как планируются фоновые задачи и в каком порядке
-синхронизируются сущности.
+**English** · [Русский](synchronization.ru.md)
 
-> Немедленные пуши, инициированные внутри локальной БД-транзакции, откладываются до её
-> успешного commit — см. [Post-commit sync](./post-commit-sync.md).
+How Finance Manager schedules background work and synchronizes entities across modules.
+
+> Network writes started inside a database transaction wait for a successful commit. See [Post-commit sync](./post-commit-sync.md).
 
 ## Goals
 
-- Гарантировать **корректный порядок** синка:
-    - сначала категории,
-    - затем счета,
-    - затем транзакции (которые зависят от счетов и категорий).
-- Не блокировать UI — всё выполняется в фоне через WorkManager.
-- Иметь централизованное место для управления:
-    - интервалом периодической синхронизации;
-    - триггером "одноразового" синка;
-    - временем последней успешной синхронизации.
+- Synchronize categories first, then accounts and finally transactions, which depend on both.
+- Run work in the background through WorkManager without blocking the UI.
+- Manage the periodic interval, one-time sync trigger and last successful sync time centrally.
 
-## High‑level overview
+## High-level overview
 
-Синк реализован в отдельном модуле `:sync` и пересекается с:
+`:sync` coordinates the following modules.
 
-- `core:data` — конкретные менеджеры синка для доменных сущностей;
-- `core:network` — сетевые запросы;
-- `core:database` — запись в Room;
-- feature `synchronization:api/impl` — UI для управления синком.
+- `core:data` — synchronization managers for domain entities.
+- `core:network` — network requests.
+- `core:database` — Room writes.
+- `synchronization:api/impl` — UI for synchronization settings.
 
 ```mermaid
 flowchart TB
@@ -49,13 +42,13 @@ flowchart TB
       SyncWorker["SyncWorker\n(CoroutineWorker + Synchronizer)"]
     end
 
-    subgraph DATA["core:data – pull с сервера"]
+    subgraph DATA["core:data – pull from server"]
       CatSync["CategorySyncManagerImpl"]
       AccSync["AccountSyncManagerImpl"]
       TxSync["TransactionSyncManagerImpl"]
     end
 
-    subgraph OUTBOX["core:data – отправка на сервер"]
+    subgraph OUTBOX["core:data – send to server"]
       Proc["OutboxProcessor"]
     end
 
@@ -69,68 +62,36 @@ flowchart TB
     SyncWorker --> SetLastTime
 ```
 
-### Порядок шагов в `SyncWorker`
+### Steps in `SyncWorker`
 
-Ключевая логика синка находится в `SyncWorker`:
+1. WorkManager starts `SyncWorker` on schedule or on demand through `DelegatingWorker` in `:core:workmanager`. This is shared with `:core:notifications`. See [notifications](./notifications.md).
+2. `doWork()` calls `SyncCoordinator.syncAll()` to pull server data. Each step uses existing local data and can make progress even if an earlier step failed.
+   - `CategorySyncManagerImpl.sync()` — categories have no dependencies.
+   - `AccountSyncManagerImpl.sync()` — accounts depend on categories.
+   - `TransactionSyncManagerImpl.sync()` — transactions depend on accounts.
+3. `OutboxProcessor.process()` always processes outgoing operations, even after a failed pull. See [outbox](./outbox.md).
+4. `runStep(name) { ... }` logs start and completion. Exceptions indicate failure. Cancellation propagates so a stopped worker cannot continue. On failure `SyncWorker` returns `Result.retry()`. An empty selection does not imply completion if an entry is waiting for backoff or another worker. WorkManager uses the same base delay as `OutboxRetryPolicy`. See [postponed entries](./outbox.md#postponed-entries).
+5. After all steps succeed, `SetLastSyncTimeUseCase` records the current time.
 
-1. Запускается `SyncWorker` по расписанию или по требованию (через `DelegatingWorker` из
-   `:core:workmanager` — он общий с `:core:notifications`, подробности в
-   [`notifications.md`](./notifications.md)).
-2. Внутри `doWork()` вызывается `SyncCoordinator.syncAll()`, который тянет данные **с сервера**.
-   Порядок важен (категории нужны транзакциям, счета тоже), но сбой шага **не отменяет
-   следующие**: каждый работает с тем, что уже есть локально, и приносит частичный прогресс —
-    - `CategorySyncManagerImpl.sync()` — категории не зависят ни от кого;
-    - `AccountSyncManagerImpl.sync()` — счета опираются на категории;
-    - `TransactionSyncManagerImpl.sync()` — транзакции зависят от счетов;
-3. Затем разбирается очередь исходящих операций — `OutboxProcessor.process()`. Этот шаг
-   выполняется **всегда**, даже если какой-то pull не удался: накопленные локальные изменения не
-   должны ждать отправки из-за проблем с чтением (см. [outbox.md](./outbox.md));
-4. Каждый шаг оборачивается в `runStep(name) { ... }`:
-    - логируем старт и завершение;
-    - исключение шага — это его сбой, но отмена корутины пробрасывается дальше: остановленная
-      работа не должна продолжаться со следующего шага;
-    - при ошибке `SyncWorker` возвращает `Result.retry()`, чтобы WorkManager повторил задачу.
-      Для очереди «ошибка» — это и запись, ждущая своего backoff или занятая другим прогоном:
-      пустая выборка ещё не значит,
-      что всё отправлено. Backoff WorkManager растёт от той же базы, что у `OutboxRetryPolicy`
-      (см. [outbox.md](./outbox.md#отложенные-записи));
-5. При успешном выполнении всех шагов вызывается `SetLastSyncTimeUseCase` с текущим временем.
+> `syncWith` only pulls. The outbox delivers changes with retries, backoff and dead letters.
 
-> Отправкой локальных изменений менеджеры больше не занимаются: `syncWith` у них выполняет только
-> pull. За доставку на сервер отвечает очередь — с повторами, backoff и dead-letter.
+**Success criteria.** `safeApiCall` handles exceptions, so `syncWith` reports the actual pull result. Otherwise offline work would look successful, update the timestamp and skip retries. Network or server errors and failed local reads count as failures. A failed local read stops the pull to avoid inserting every server row as new. Guest mode and missing sessions block network access but retry cannot change that, so they do not count as failures. `process()` returns `false` only when entries remain unsent for a temporary reason.
 
-**Что считается успехом шага.** `safeApiCall` исключений не бросает, поэтому `syncWith`
-возвращает результат pull'а, а не «завершился без исключений» — иначе без сети шаг выглядел бы
-удачным, время синхронизации обновлялось бы, а повтор не запрашивался. Сбой — ошибка сети или
-сервера и ошибка чтения локальных записей (в этом случае pull прерывается: без них каждая
-серверная запись выглядела бы новой и вставлялась бы дубликатом). Сеть, заблокированная
-состоянием клиента — гость или нет сессии, — сбоем **не** считается: повтор работы этого не
-изменит. Так же устроен шаг очереди: `process()` возвращает `false`, только если записи остались
-неотправленными по временной причине.
+**Concurrent pulls.** Merging reads local records and inserts missing ones. Two merges reading before either inserts could duplicate one server record under different `localId` values. Categories use server IDs and replace matching rows. Accounts pull as a whole, so `AccountSyncManagerImpl` skips a second pull while the first runs (`isPulling` and `Mutex`).
 
-**Параллельные pull.** Слияние устроено как «прочитал локальные записи → вставил недостающие», и
-два слияния, читающие таблицу до вставки друг друга, кладут одну серверную запись двумя строками
-с разными `localId`. Категориям это не грозит: их id — серверный, и pull вставляет их с
-заменой. Счета тянутся целиком, поэтому второй вызов, пока идёт первый, пропускается
-(`AccountSyncManagerImpl`: `isPulling` + `Mutex`). Транзакции тянутся по счёту и периоду: их
-одновременно запрашивают экраны (`getByAccountAndPeriod` на каждый вызов), `SyncWorker` и
-`flatMapLatest` на каждый эмит счетов, категорий и валюты. Пропускать второй вызов там нельзя,
-он потерял бы данные своего периода. Поэтому `TransactionSyncManagerImpl` держит общий на все
-счета `Mutex` только вокруг слияния, а сетевые запросы идут параллельно. Лок не по счёту:
-операцию, перенесённую на другом устройстве, могут вернуть pull'ы обоих её счетов. Собственную, ещё не подтверждённую запись pull узнаёт по
-`localId` (см. [outbox.md](./outbox.md#адресация-ещё-не-подтверждённых-записей)).
+Transactions pull by account and period. Screens (`getByAccountAndPeriod`), `SyncWorker` and `flatMapLatest` on account, category or currency emissions can request them concurrently. Skipping a call could lose its period. `TransactionSyncManagerImpl` uses a single `Mutex` across accounts only during merging. Network requests remain parallel. A transaction moved on another device can appear in both accounts' pulls. The client recognizes its own unconfirmed record by `localId`. See [unconfirmed records](./outbox.md#addressing-unconfirmed-records).
 
-Упрощённый псевдокод:
+Simplified pseudocode:
 
 ```kotlin
 suspend fun syncAll(): Boolean {
-    // Результаты в переменные: `&&` пропустил бы оставшиеся шаги при первом же сбое
+    // Store results separately because `&&` would skip later steps on failure
     val categoriesPulled = runStep("CategorySync") { categorySyncManager.sync() }
     val accountsPulled = runStep("AccountSync") { accountSyncManager.sync() }
     val transactionsPulled = runStep("TransactionSync") { transactionSyncManager.sync() }
     val pulled = categoriesPulled && accountsPulled && transactionsPulled
 
-    // Очередь разбирается независимо от исхода pull
+    // Process the queue regardless of pull outcome
     val pushed = runStep("OutboxSync") { outboxProcessor.process() }
 
     val success = pulled && pushed
@@ -139,11 +100,11 @@ suspend fun syncAll(): Boolean {
 }
 ```
 
-### Планирование синка: `WorkManagerSyncScheduler`
+### Scheduling sync with `WorkManagerSyncScheduler`
 
-Интервал и триггеры синка завязаны на `WorkManagerSyncScheduler`:
+`WorkManagerSyncScheduler` manages intervals and triggers.
 
-- **Периодический синк**:
+**Periodic sync**
 
 ```kotlin
 val request = PeriodicWorkRequestBuilder<DelegatingWorker>(
@@ -162,13 +123,9 @@ WorkManager.getInstance(context)
     )
 ```
 
-`schedulePeriodicSync` вызывается и на каждом старте (`SyncInitializer`), и при смене интервала
-в настройках (`SetSyncIntervalHoursUseCase`). Политика — `UPDATE`: она меняет период уже
-поставленной задачи на месте и сохраняет время прошлого запуска, поэтому старт приложения не
-сдвигает отсчёт, а идущий синк не прерывается. `KEEP` оставлял задачу со старым периодом, и
-новый интервал не применялся; `REPLACE` сбрасывал бы отсчёт на каждом старте.
+`schedulePeriodicSync` runs at startup (`SyncInitializer`) and when the interval changes (`SetSyncIntervalHoursUseCase`). `UPDATE` changes the period in place and preserves the previous run time. Startup does not reset the countdown or interrupt running work. `KEEP` retained the old period. `REPLACE` would reset the countdown at every launch.
 
-- **Одноразовый синк** (например, по кнопке "Синхронизировать сейчас"):
+**One-time sync**, for example when selecting **Sync now**:
 
 ```kotlin
 val request = OneTimeWorkRequestBuilder<DelegatingWorker>()
@@ -185,36 +142,21 @@ WorkManager.getInstance(context)
     )
 ```
 
-### Constraints и foreground
+### Constraints and foreground execution
 
-- `SyncConstraints` — набор требований к окружению:
-    - например, только при наличии сети / на зарядке (см. реализацию в `SyncConstraints.kt`);
-- `SyncWorker.getForegroundInfo()` — использует `syncForegroundInfo()` для отображения
-  foreground‑уведомления во время синка (особенно важно для длительных задач).
+- `SyncConstraints` defines requirements such as connectivity and charging. See `SyncConstraints.kt`.
+- `SyncWorker.getForegroundInfo()` uses `syncForegroundInfo()` for a foreground notification during sync, especially for long jobs.
 
-## Sync domain & UI
+## Sync domain and UI
 
-Модуль `:sync` содержит доменный слой вокруг синхронизации:
+`:sync` defines the following use cases and repository.
 
-- **Use case’ы**:
-    - `ObserveLastSyncTimeUseCase`, `ObserveSyncIntervalHoursUseCase`;
-    - `SetLastSyncTimeUseCase`, `SetSyncIntervalHoursUseCase`.
-- **Repository**:
-    - `SyncRepository` / `SyncRepositoryImpl` — единая точка доступа к данным синка
-      (например, хранит интервал в DataStore, время последнего синка и т.д.).
+- `ObserveLastSyncTimeUseCase` and `ObserveSyncIntervalHoursUseCase`.
+- `SetLastSyncTimeUseCase` and `SetSyncIntervalHoursUseCase`.
+- `SyncRepository` and `SyncRepositoryImpl` provide access to sync data, including the DataStore interval and last sync time.
 
-Фича `feature:synchronization:impl` подписывается на эти use case’ы, строит `SynchronizationUiState`
-и позволяет пользователю:
-
-- изменять интервал фоновой синхронизации;
-- запускать синк вручную;
-- видеть время последней успешной синхронизации и возможные ошибки.
+`feature:synchronization:impl` observes these use cases and builds `SynchronizationUiState`. Users can change the interval, start sync manually and see the last successful time and errors.
 
 ## Summary
 
-- Синк изолирован в модуле `:sync`, что упрощает поддержку и развитие.
-- Порядок синка категорий → счетов → транзакций жёстко зафиксирован в `SyncWorker`.
-- WorkManager используется как надёжный механизм планирования с retry‑логикой.
-- Фичевая часть (`feature:synchronization:*`) работает только с use case’ами/репозиторием
-  и не знает деталей реализации сетевых запросов или Room.
-
+`:sync` isolates synchronization. `SyncWorker` enforces categories → accounts → transactions. WorkManager handles scheduling and retries. `feature:synchronization:*` uses the domain contracts independently of networking and Room.

@@ -1,8 +1,10 @@
 # `:feature:synchronization:impl`
 
+**English** · [Русский](README.ru.md)
+
 ## Responsibility
 
-Настройка синхронизации данных между локальным хранилищем и сервером.
+Configures data synchronization between local storage and the server.
 
 ## Module dependency graph
 

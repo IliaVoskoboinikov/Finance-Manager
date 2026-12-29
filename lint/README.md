@@ -1,16 +1,14 @@
 # FinanceManager Custom Lint Rules
 
-Модуль `soft.divan.financemanager.lint` содержит кастомные **Android Lint-правила**
+**English** · [Русский](README.ru.md)
 
----
+`soft.divan.financemanager.lint` contains custom Android Lint checks.
 
-## 📦 Назначение модуля
+## Purpose
 
-Цели модуля:
+- Prevent deprecated and error-prone API usage.
+- Enforce architecture and technology choices during builds.
+- Offer automatic quick fixes in Android Studio.
+- Apply consistent quality rules across the team.
 
-- предотвращение использования устаревших и ошибкоопасных API;
-- enforce архитектурных и технологических решений на уровне компиляции;
-- автоматические quick-fix предложения в Android Studio;
-- единые правила качества кода для всей команды.
-
-Lint-правила подключаются **как dependency** и выполняются автоматически при запуске `./gradlew lint`.
+The checks run automatically through the lint dependency when running `./gradlew lint`.

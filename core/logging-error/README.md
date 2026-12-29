@@ -1,26 +1,16 @@
 # `:core:logging-error`
 
+**English** · [Русский](README.ru.md)
+
 ## Responsibility
 
-Логирование нефатальных ошибок: интерфейс `ErrorLogger` и его реализация
-`CrashlyticsLogger` (Firebase Crashlytics, подключается через `CrashlyticsModule`).
-Если `FirebaseApp` не поднят (сборка без `google-services.json`), ошибки пишутся только в logcat.
+Nonfatal error logging. `ErrorLogger` is implemented by `CrashlyticsLogger` (Firebase Crashlytics), wired through `CrashlyticsModule`. Without `FirebaseApp` (builds without `google-services.json`), errors go only to logcat.
 
-Исключение уходит в Crashlytics без текста: `redacted()` копирует цепочку `cause` в
-`RedactedException` с типом и стеком каждого звена. Текст пишут библиотеки, и в него попадают
-разбираемые значения (`DateTimeParseException: Text '…' could not be parsed`, Gson `JsonReader`:
-`Expected a long but was …`). В logcat release-сборки — та же копия, полный текст — только в
-debug (`BuildConfig.DEBUG`). Исходный тип — в тексте копии; чтобы R8 его не обфусцировал,
-`consumer-rules.pro` сохраняет имена наследников `Throwable`.
+`redacted()` copies the `cause` chain into `RedactedException` with each type and stack. Crashlytics receives no original message because libraries can include parsed values, e.g. `DateTimeParseException: Text '…' could not be parsed` or Gson `JsonReader` reporting `Expected a long but was …`. Release logcat receives the same copy. Only debug logcat includes full text (`BuildConfig.DEBUG`). The copy contains the original type, so `consumer-rules.pro` preserves `Throwable` subclass names against R8 obfuscation.
 
-В начале `App.onCreate` функция `installFatalErrorRedaction()` в release оборачивает
-текущий обработчик необработанных исключений JVM. Он получает исходный поток и очищенную
-копию ошибки. При сбое очистки передаётся заранее созданная ошибка без исходных данных.
-Защита не распространяется на сбои до установки, нативные ошибки и обработчики потоков,
-которые обходят обработчик по умолчанию. В debug обработчик не меняется.
+At the start of `App.onCreate`, `installFatalErrorRedaction()` wraps the JVM default uncaught exception handler in release builds. The handler receives the original thread and a sanitized copy. If redaction fails, it receives a prebuilt exception without original data. Earlier crashes, native errors and thread handlers bypassing the default handler remain outside this protection. The debug handler stays unchanged.
 
-Строки (`message`, `recordError(String)`) уходят как есть, поэтому в них нельзя передавать PII,
-суммы, credentials, токены и `throwable.message` (см. `docs/agents/security.md`).
+Strings (`message`, `recordError(String)`) pass through verbatim. Exclude PII, amounts, credentials, tokens and `throwable.message`. See [security rules](../../docs/agents/security.md).
 
 ## Module dependency graph
 

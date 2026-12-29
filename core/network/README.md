@@ -1,16 +1,14 @@
 # `:core:network`
 
+**English** · [Русский](README.ru.md)
+
 ## Responsibility
 
-Сетевой слой приложения.
+Application networking.
 
-HTTP-кеш OkHttp для API **выключен**: ответы с суммами лежали бы в `cacheDir` открытым текстом,
-а данные и так живут в зашифрованной базе. Каталог кеша прежних версий удаляет при старте
-`LegacyHttpCache`.
+The OkHttp API cache is disabled. Responses containing amounts would otherwise be stored in plaintext in `cacheDir`. The encrypted database already holds the data. `LegacyHttpCache` deletes the old cache directory on startup.
 
-Суммы (`BigDecimal`) разбирает `BigDecimalTypeAdapter`: без `Double`, а неразборчивое значение
-даёт `JsonSyntaxException` с путём поля, без самого значения. На Android 8–11 текст ошибки
-`BigDecimal(String)` содержит всё число, а ошибки разбора доходят до логов.
+`BigDecimalTypeAdapter` parses amounts directly into `BigDecimal` without `Double`. Invalid input produces `JsonSyntaxException` with the field path and no value. On Android 8–11 `BigDecimal(String)` includes the full number in its error message, which could reach logs.
 
 ## Module dependency graph
 

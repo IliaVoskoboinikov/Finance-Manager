@@ -1,10 +1,10 @@
 # `:feature:auth:api`
 
+**English** · [Русский](README.ru.md)
+
 ## Responsibility
 
-Предоставление API для фичи авторизации: ключи экранов (`AuthKey` — вход как точка входа
-в приложение, `ProfileKey`, `ProfileAuthKey`) и `AuthFeatureApi` с дополнительной
-регистрацией корневого экрана входа (`registerRootEntries` с колбэком `onAuthSuccess`).
+Public authentication API. Screen keys include `AuthKey` for the initial sign-in screen, `ProfileKey` and `ProfileAuthKey`. `AuthFeatureApi` also registers the root sign-in screen through `registerRootEntries` with the `onAuthSuccess` callback.
 
 ## Module dependency graph
 

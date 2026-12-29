@@ -1,39 +1,32 @@
-# Post-commit sync — отложенный запуск синхронизации до commit транзакции
+# Post-commit synchronization
 
-Этот документ описывает механизм, который гарантирует, что fire-and-forget сетевые пуши,
-инициированные внутри локальной БД-транзакции, уходят на сервер **только после успешного
-commit** — и отбрасываются при rollback.
+**English** · [Русский](post-commit-sync.ru.md)
 
-## Проблема
+Fire-and-forget network writes initiated within a local database transaction run only after successful commit. Rollback discards them.
 
-Репозитории (`core:data`) при каждой записи запускают фоновый пуш на сервер
-(offline-first: локальная запись мгновенная, синк — в фоне). Одновременно составные
-операции — «создать транзакцию + обновить баланс счёта» — выполняются атомарно внутри
-Room-транзакции (`TransactionRunner.runInTransaction` + `rollbackOnError()`).
+## Problem
 
-Эти два механизма конфликтовали: пуш запускался **немедленно**, ещё до commit.
-Если следующий шаг блока откатывал транзакцию:
+Repositories in `core:data` schedule background writes after local changes. Composite operations such as creating a transaction and updating the balance run atomically in Room through `TransactionRunner.runInTransaction` and `rollbackOnError()`.
 
-- локально всё откатывалось, но запрос уже улетел → на сервере появлялась
-  **фантомная транзакция**, которую бэкенд ещё и применял к балансу
-  (`AccountTransactionService` пересчитывает баланс сам);
-- `onSuccess` пуша мог **перезаписать локальные данные после отката** (вернуть
-  откатанный баланс и пометить его `SYNCED`);
-- при следующем pull фантом «воскресал» локально (last-write-wins).
+Previously the network request could start before commit. If a later step caused rollback:
 
-Сетевые вызовы нельзя откатить — значит, их нельзя запускать до commit.
+- The server could retain a phantom transaction and update the balance via `AccountTransactionService`.
+- The upload's `onSuccess` could overwrite rolled-back data and mark the balance `SYNCED`.
+- The next pull could restore the phantom locally under last-write-wins.
 
-## Решение: очередь в coroutine-контексте
+Network calls cannot be rolled back, so they must wait for commit.
 
-Три компонента (все в `core:data`):
+## Solution: a queue in the coroutine context
 
-| Компонент | Роль |
+All three components live in `core:data`.
+
+| Component | Role |
 |---|---|
-| [`PostCommitSyncQueue`](../core/data/src/main/java/soft/divan/financemanager/core/data/transaction/PostCommitSyncQueue.kt) | `CoroutineContext.Element` с потокобезопасной очередью отложенных действий (`add`/`drain`) |
-| [`AppCoroutineContext.launchSync`](../core/data/src/main/java/soft/divan/financemanager/core/data/util/coroutine/AppCoroutineContext.kt) | Точка входа для репозиториев: внутри транзакции — откладывает действие в очередь, вне — запускает сразу (обычный `launch`) |
-| [`RoomTransactionRunner`](../core/data/src/main/java/soft/divan/financemanager/core/data/transaction/impl/RoomTransactionRunner.kt) | Кладёт очередь в контекст блока; после успешного commit диспатчит её, при rollback — не диспатчит |
+| [`PostCommitSyncQueue`](../core/data/src/main/java/soft/divan/financemanager/core/data/transaction/PostCommitSyncQueue.kt) | `CoroutineContext.Element` holding a thread-safe queue of deferred actions (`add` and `drain`) |
+| [`AppCoroutineContext.launchSync`](../core/data/src/main/java/soft/divan/financemanager/core/data/util/coroutine/AppCoroutineContext.kt) | Enqueues actions inside a transaction and launches immediately outside it |
+| [`RoomTransactionRunner`](../core/data/src/main/java/soft/divan/financemanager/core/data/transaction/impl/RoomTransactionRunner.kt) | Places the queue in the block context and dispatches it after commit only |
 
-### Поток выполнения
+### Execution flow
 
 ```mermaid
 sequenceDiagram
@@ -42,93 +35,54 @@ sequenceDiagram
     participant Room as Room (withTransaction)
     participant Repo as Repository
     participant Q as PostCommitSyncQueue
-    participant Net as SyncManager (сеть)
+    participant Net as SyncManager (network)
 
     UC->>TR: runInTransaction { block }
     TR->>TR: queue = PostCommitSyncQueue()
     TR->>Room: withContext(queue) { withTransaction { block } }
     Room->>Repo: create()/update()/delete()
     Repo->>Q: launchSync { push } → queue.add(push)
-    Note over Repo,Q: пуш НЕ запускается,<br/>только накапливается
-    alt блок завершился успешно
+    Note over Repo,Q: enqueue without launching
+    alt block succeeds
         Room-->>TR: COMMIT
         TR->>Q: drain()
-        TR->>Net: launch { push } (для каждого действия)
-    else rollbackOnError() бросил исключение
+        TR->>Net: launch { push } (for each action)
+    else rollbackOnError() throws
         Room-->>TR: ROLLBACK
-        Note over TR,Q: drain() не вызывается —<br/>действия отброшены
+        Note over TR,Q: drain() not called — actions discarded
     end
 ```
 
-### Почему очередь «видна» внутри `db.withTransaction`
+### Why the queue is visible inside `db.withTransaction`
 
-Элементы coroutine-контекста наследуются вниз по всей suspend-цепочке: `withContext`
-**мержит** контексты. Когда Room внутри `withTransaction` переключает выполнение на свой
-транзакционный диспетчер, заменяется только диспетчер — `PostCommitSyncQueue` едет дальше
-и доступен репозиториям через `currentCoroutineContext()[PostCommitSyncQueue]`.
-Это поведение закреплено тестом на реальной in-memory Room
-([`RoomTransactionRunnerTest`](../core/data/src/test/java/soft/divan/financemanager/core/data/transaction/impl/RoomTransactionRunnerTest.kt)).
+Coroutine context elements propagate down the suspend call chain. `withContext` merges contexts. When Room switches to its transaction dispatcher inside `withTransaction`, only the dispatcher changes. Repositories can still access `currentCoroutineContext()[PostCommitSyncQueue]`. [RoomTransactionRunnerTest](../core/data/src/test/java/soft/divan/financemanager/core/data/transaction/impl/RoomTransactionRunnerTest.kt) verifies this with in-memory Room.
 
-### Два режима одного кода
+### Two execution modes
 
-Репозитории вызывают `launchSync` и не знают, есть ли вокруг транзакция:
+Repositories call `launchSync` without knowing whether a transaction surrounds them.
 
-- **вне транзакции** (например, `MyAccountsViewModel` → `AccountRepository.create`):
-  очередь в контексте не найдена → пуш запускается немедленно, поведение как раньше;
-- **внутри `runInTransaction`** (use case'ы `feature:transaction`): действие
-  откладывается и стартует только после commit.
+- Outside a transaction, e.g. `MyAccountsViewModel` → `AccountRepository.create`, the context has no queue and the upload starts immediately.
+- Inside `runInTransaction`, e.g. `feature:transaction` use cases, the queue defers actions until commit.
 
-## Гарантии и границы
+## Guarantees and limits
 
-Что механизм **гарантирует**:
+A network write queued via `launchSync` never starts before commit. Rollback discards all such writes. Concurrent transactions have independent queues per `runInTransaction`.
 
-- ни один пуш, добавленный через `launchSync` внутри транзакции, не уйдёт в сеть до commit;
-- при rollback ни один такой пуш не уйдёт вообще;
-- конкурентные транзакции не мешают друг другу (очередь создаётся на каждый
-  `runInTransaction`, глобального состояния нет).
+1. Repository Flow methods (`getAll()` and `getByAccountAndPeriod()`) are not suspend functions, so they cannot access the coroutine context. Their immediate `launch` triggers server reads outside transactions. Keep them outside `runInTransaction`.
+2. Nested `runInTransaction` joins the outer transaction and uses its queue. Deferred work runs after the outer commit. Inner rollback aborts the entire operation. `TransactionRollbackException` propagates through the inner level so the result matches the database state. Repositories can therefore guarantee atomic writes whether or not a use case opened a transaction.
+3. A crash between commit and dispatch loses immediate uploads. WorkManager processes the committed [outbox](outbox.md) on the next run. Immediate dispatch reduces latency and periodic sync provides eventual consistency.
+4. A failed deferred action runs in `applicationScope` (`SupervisorJob` and `CoroutineExceptionHandler`) without crashing the app. The entry stays `PENDING_*` for background retry.
+5. The queue dispatches in FIFO order. Each action runs in its own coroutine, so they can overlap. Use a single coroutine if strict sequencing becomes necessary.
+6. Guest or offline uploads start after commit but `GuestAccessInterceptor` can block them. A `Failure` leaves the state `PENDING_*` until sign-in or connectivity returns.
 
-Что нужно **знать** (границы):
+## Rules for new code
 
-1. **Flow-методы репозиториев** (`getAll()`, `getByAccountAndPeriod()`) не suspend —
-   из них нельзя прочитать coroutine-контекст, они остались на немедленном `launch`.
-   Это pull-триггеры (чтение с сервера) и по построению вне транзакций. Не вызывайте их
-   изнутри `runInTransaction`.
-2. **Вложенные `runInTransaction` поддерживаются.** Если очередь уже есть в контексте, внутренний
-   вызов присоединяется к открытой транзакции и **своей очереди не заводит**: отложенные действия
-   попадают во внешнюю и уходят после её commit. Откат внутри откатывает операцию целиком —
-   `TransactionRollbackException` намеренно не перехватывается на вложенном уровне, иначе
-   вызывающий получил бы `Failure`, а данные всё равно откатились бы (результат разошёлся бы с
-   состоянием). Это позволяет репозиторию обеспечивать атомарность своей записи независимо от
-   того, открыл ли транзакцию вызывающий use case.
-3. **Крэш процесса между commit и диспатчем** теряет немедленные пуши, но не данные:
-   операция закоммичена в очереди исходящих (`docs/outbox.md`), и фоновый синк (WorkManager)
-   отправит её при следующем прогоне. Немедленный пуш — оптимизация
-   скорости; гарантия доставки — за периодическим синком (eventual consistency).
-4. **Ошибка внутри отложенного действия** не роняет приложение: действия запускаются на
-   `applicationScope` (`SupervisorJob` + `CoroutineExceptionHandler`), запись остаётся
-   `PENDING_*` и будет повторена фоновым синком.
-5. **Порядок**: действия диспатчатся в порядке добавления (FIFO), но каждое — отдельной
-   корутиной, поэтому между собой могут выполняться параллельно. Если понадобится строгая
-   последовательность — диспатчить одной корутиной.
-6. **Guest/offline**: отложенный пуш после commit запустится, но будет заблокирован
-   `GuestAccessInterceptor` → `Failure`, статус останется `PENDING_*` до логина/сети.
+- Use `appCoroutineContext.launchSync { … }` instead of `launch { … }` for background sync after writes in suspend repository methods.
+- Route side effects that cannot be rolled back, such as networking, WorkManager and notifications, through `launchSync` inside `runInTransaction`.
+- Wrap composite operations in `runInTransaction` with `rollbackOnError()`. Return `DomainResult` from the block.
+- Avoid sending account balances for transaction changes. The server recalculates the balance (`AccountRepository.updateBalanceLocal`). Sending it separately would apply the amount twice.
 
-## Правила для нового кода
+## Tests
 
-- В suspend-методах репозиториев, запускающих фоновый синк после **записи**, используйте
-  `appCoroutineContext.launchSync { … }`, а не `launch { … }`.
-- Побочные эффекты, которые нельзя откатить (сеть, WorkManager, нотификации), никогда не
-  запускайте напрямую внутри `runInTransaction` — только через `launchSync`.
-- Составные локальные операции оборачивайте в `runInTransaction` + `rollbackOnError()`;
-  сам блок должен возвращать `DomainResult`.
-- Не пушьте баланс счёта при операциях с транзакциями: сервер пересчитывает его сам
-  (см. `AccountRepository.updateBalanceLocal`), пуш баланса приведёт к двойному
-  применению суммы.
-
-## Тесты
-
-- [`RoomTransactionRunnerTest`](../core/data/src/test/java/soft/divan/financemanager/core/data/transaction/impl/RoomTransactionRunnerTest.kt)
-  (Robolectric + in-memory Room): пуш не запускается внутри блока; запускается после
-  commit; отбрасывается при rollback; несколько действий диспатчатся по порядку.
-- [`DefaultAppCoroutineContextTest`](../core/data/src/test/java/soft/divan/financemanager/core/data/util/coroutine/impl/DefaultAppCoroutineContextTest.kt):
-  маршрутизация `launchSync` (немедленный запуск без очереди / откладывание с очередью).
+- [RoomTransactionRunnerTest](../core/data/src/test/java/soft/divan/financemanager/core/data/transaction/impl/RoomTransactionRunnerTest.kt) uses Robolectric and in-memory Room to verify deferred execution, commit, rollback and dispatch order.
+- [DefaultAppCoroutineContextTest](../core/data/src/test/java/soft/divan/financemanager/core/data/util/coroutine/impl/DefaultAppCoroutineContextTest.kt) verifies that `launchSync` runs immediately without a queue and defers with one.

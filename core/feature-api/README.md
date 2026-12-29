@@ -1,21 +1,18 @@
 # `:core:feature-api`
 
+**English** · [Русский](README.ru.md)
+
 ## Responsibility
 
-Контракт навигации между фичами поверх **Navigation 3**:
+Navigation contract between features using **Navigation 3**.
 
-- `FeatureApi` — интерфейс, который реализует каждая фича (`key` + `registerEntries(...)`);
-  модуль `app` внедряет реализации через Hilt и собирает из них общий `entryProvider`.
-- `Navigator` — операции навигации, доступные фиче (`goTo` / `back(from)`). Реализуется в `app`,
-  поэтому фича не знает, как устроен back stack (общий он или отдельный на каждую вкладку).
-  Обе операции идемпотентны, чтобы двойной тап не открыл экран дважды и не закрыл лишний.
-- `NavExt` — расширение `EntryProviderScope<NavKey>.register(featureApi, ...)`.
+- Each feature implements `FeatureApi` (`key` and `registerEntries(...)`). The app injects implementations through Hilt and builds a shared `entryProvider`.
+- `Navigator` exposes `goTo` and `back(from)`. The app implements it, hiding whether the stack is shared or per tab. Both operations are idempotent so a double tap cannot open or dismiss an extra screen.
+- `NavExt` provides `EntryProviderScope<NavKey>.register(featureApi, ...)`.
 
-Ключи экранов (`NavKey`) объявляются в `:feature:*:api` и обязаны быть `@Serializable` —
-по ним Navigation 3 восстанавливает back stack после смерти процесса. Подробнее:
-[`docs/navigation3.md`](../../docs/navigation3.md).
+Screen keys (`NavKey`) are declared in `:feature:*:api` and must be `@Serializable` for Navigation 3 to restore the back stack after process death. See [Navigation 3](../../docs/navigation3.md).
 
-От этого модуля зависят все `:feature:*:api`.
+All `:feature:*:api` modules depend on this module.
 
 ## Module dependency graph
 

@@ -1,5 +1,7 @@
 # Database & Persistence
 
+**English** · [Русский](database.ru.md)
+
 ## Room Best Practices
 *   **SSOT:** The database is the Single Source of Truth. UI should observe data from Room.
 *   **DAOs:** Return `Flow<T>` for reactive updates. Use `suspend` for one-shot operations.
@@ -48,7 +50,7 @@
     goes with `dependencyKey` = the new owner and `formerDependencyKey` = the old one: until it
     is sent, the server still has the entity on the old owner, so the old owner's delete must
     wait and its server version must not overwrite the local balance. Design:
-    [docs/outbox.md](../outbox.md) («Смена владельца»).
+    [docs/outbox.md](../outbox.md) (see changing ownership).
 *   `safeDbCall` inside `runInTransaction` swallows the exception, and only an exception rolls the
     transaction back — so end it with `.rollbackOnError()`. Otherwise a failing second write
     (e.g. the outbox `enqueue`) commits the first one alone.

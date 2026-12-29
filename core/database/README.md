@@ -1,55 +1,45 @@
 # `:core:database`
 
+**English** · [Русский](README.ru.md)
+
 ## Responsibility
 
-Слой работы с базой данных приложения.
+Local application database.
 
-## Таблицы
+## Tables
 
-| Таблица | Назначение |
+| Table | Purpose |
 |---|---|
-| `transactions`, `account`, `category`, `currency` | доменные данные, Room — единственный источник истины |
-| `outbox` | очередь исходящих операций: что нужно отправить на сервер, со статусом, счётчиком попыток и снимком запроса |
+| `transactions`, `account`, `category`, `currency` | Domain data. Room is the source of truth. |
+| `outbox` | Outgoing operations with status, attempt count and request snapshot. |
 
-Очередь `outbox` наполняется **в той же Room-транзакции**, что и доменное изменение, поэтому
-запись данных и намерение их отправить фиксируются атомарно. Дизайн и жизненный цикл записи —
-[docs/outbox.md](../../docs/outbox.md), гарантии доставки — [docs/idempotency.md](../../docs/idempotency.md).
+The same Room transaction records the domain change and its `outbox` entry atomically. See [outbox](../../docs/outbox.md) and [delivery guarantees](../../docs/idempotency.md).
 
-## Шифрование и доступ к базе
+## Encryption and access
 
-Файл базы всегда зашифрован SQLCipher (`SqlCipherDatabaseFactory`, готовый ключ `x'…'` —
-`RawKey`). Базу можно закрыть (уровень PIN, автоблокировка, стирание), поэтому DAO не
-инжектятся: доступ — через `DatabaseHolder` (`RoomDatabaseHolder`):
+SQLCipher always encrypts the database (`SqlCipherDatabaseFactory`, raw key `x'…'` via `RawKey`). The database can close for PIN locking, auto-lock or wiping. Access DAOs through `DatabaseHolder` (`RoomDatabaseHolder`).
 
-- `withDatabase { }` — разовая операция с арендой: база не закроется посреди неё;
-- `observe { }` — поток, который молчит, пока база закрыта, и переподписывается после открытия;
-- `bindToCurrentData { }` (`DataGenerationGuard`) — привязка работы к нынешним данным: после
-  `wipe()` обращения к базе изнутри неё получают `StaleDataException`. Ей пользуется синк, который
-  ходит в сеть без аренды и пишет ответ позже.
+- `withDatabase { }` holds a lease for a single operation.
+- `observe { }` stays silent while closed and resubscribes on reopening.
+- `bindToCurrentData { }` (`DataGenerationGuard`) binds operations to the current data. After `wipe()`, database access inside it raises `StaleDataException`. Sync uses it when sending a request without a lease and writing the response later.
 
-Модуль ключей не знает — холдер получает готовые байты; ключами управляет `:core:data`. Провайдер
-холдера тоже в `:core:data` (ему нужен `@IoDispatcher`). Дизайн —
-[docs/encryption.md](../../docs/encryption.md).
+The holder receives key bytes. `:core:data` manages the keys and provides the holder because it needs `@IoDispatcher`. See [encryption](../../docs/encryption.md).
 
-## Схема и засев
+## Schema and seed data
 
-- Справочник категорий (`seed/DefaultCategories`, id — серверные GUID) засевается кодом:
-  `SeedDatabaseCallback` кладёт его при создании базы, поэтому
-  категории есть с первого запуска, в том числе у гостя без сети.
-- Рабочий сборщик и тестовые базы, которые его имитируют (`TestDatabaseFactory`), используют
-  `withAppDefaults()` для засева. [Схемы 9 и 10](schemas) связаны автомиграцией.
-  При отсутствии миграции файл сохраняется. См. [обновление](../../docs/bd.md).
-- `DatabaseFiles` распознаёт незашифрованный файл от сборок до шифрования.
+- `SeedDatabaseCallback` inserts `seed/DefaultCategories` with server GUIDs on creation. Categories are available on first launch, including offline guests.
+- The production builder and matching test databases (`TestDatabaseFactory`) use `withAppDefaults()` for seeding. [Schemas 9 and 10](schemas) use an automatic migration. If no migration exists the file is preserved. See [upgrades](../../docs/bd.md).
+- `DatabaseFiles` detects unencrypted databases from older builds.
 
-> Любое изменение схемы — включая новую таблицу — требует поднятия версии
-> (`@Database(version = …)`).
+> Every schema change, including a new table, requires a version bump (`@Database(version = …)`).
 
-Проверка периода вычисляет последний день по часовому поясу устройства и исключает следующий день.
+Period checks use the device time zone for the final day and exclude the following day.
 
-Инструментальные тесты (`src/androidTest`) — на настоящем SQLCipher:
-`./gradlew :core:database:connectedDebugAndroidTest`.
+Run instrumentation tests (`src/androidTest`) with SQLCipher using `./gradlew :core:database:connectedDebugAndroidTest`.
 
 ## Module dependency graph
+
+
 
 <!--region graph-->
 
@@ -66,9 +56,8 @@ graph TB
     classDef android-library fill:#9BF6FF,stroke:#000,stroke-width:2px,color:#000;
 ```
 
-## Пример данных
+## Sample data
 
-Только пакет `soft.divan.financemanager.demo` регистрирует дополнительный Room callback
-`DemoSeed`. При создании файла он добавляет три счёта, три валюты и 270 операций за 178 дней.
-Используются 24 штатные категории. Балансы вычисляются по операциям. Очередь Outbox остаётся пустой.
-Проверка изоляции — `./gradlew :core:database:testDebugUnitTest --tests "*DemoSeedTest"`.
+Only `soft.divan.financemanager.demo` registers the additional Room callback `DemoSeed`. On database creation it adds three accounts, three currencies and 270 transactions over 178 days. It uses the 24 default categories. Balances derive from transactions. The outbox stays empty.
+
+Check isolation with `./gradlew :core:database:testDebugUnitTest --tests "*DemoSeedTest"`.

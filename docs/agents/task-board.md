@@ -1,5 +1,7 @@
 # Task Board
 
+**English** · [Русский](task-board.ru.md)
+
 Tasks live on the [GitHub Projects board](https://github.com/users/IliaVoskoboinikov/projects/5).
 The process (statuses, priorities, labels, automation) is described in
 [`docs/task-tracking.md`](../task-tracking.md); this file is the agent's part of it. Board

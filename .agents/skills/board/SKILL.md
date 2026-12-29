@@ -3,6 +3,8 @@ name: board
 description: Work with the Finance-Manager task board (GitHub Projects) — propose and create a card by the project template, take a task into work, move a card, show the board digest, link sub-issues. Use when the user asks to create/file a task, card or issue, says "возьми FM-N" / "заведи задачу" / "что на доске", or when a bug or follow-up outside the current task should be recorded.
 ---
 
+**English** · [Русский](SKILL.ru.md)
+
 # Task board
 
 Rules are in `docs/agents/task-board.md`, the process in `docs/task-tracking.md`. This skill

@@ -1,5 +1,7 @@
 # Release & Verification Process
 
+**English** · [Русский](release-process.ru.md)
+
 ## Mandatory Verification
 Run the lightweight `agent-checks` job even for documentation. It needs Python 3.11+ in CI.
 ```bash
@@ -82,7 +84,7 @@ moved to a card, and the leftovers.
 - [ ] All unit tests pass.
 - [ ] Static analysis (Ktlint, Detekt, Lint) passes.
 - [ ] KDoc added for new public APIs.
-- [ ] Module `README.md` updated/created.
+- [ ] Module `README.md` and `README.ru.md` updated/created.
 - [ ] `@Preview` added for new UI components.
 - [ ] New non-UI logic has behaviour tests (CI gate `koverVerifyFull`: ≥ 70% lines of testable code,
       target 90%; no code or tests written only for the number).

@@ -1,8 +1,10 @@
 # `:feature:settings:impl`
 
+**English** · [Русский](README.ru.md)
+
 ## Responsibility
 
-Реализация экрана и логики настроек приложения.
+Implements the app settings screen and its logic.
 
 ## Module dependency graph
 

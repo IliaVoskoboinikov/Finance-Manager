@@ -1,8 +1,10 @@
 # `:feature:languages:impl`
 
+**English** · [Русский](README.ru.md)
+
 ## Responsibility
 
-Обработка и отображение языковых настроек приложения.
+Displays and manages app language settings.
 
 ## Module dependency graph
 

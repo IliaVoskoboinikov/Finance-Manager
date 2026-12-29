@@ -1,61 +1,47 @@
-# Статус счёта и архивация
+# Account status and archiving
 
-Этот документ описывает, как в **Finance Manager** устроено удаление счёта и его
-**архивация** через статусную модель: почему счёт с операциями нельзя удалить
-физически, как это отражено на клиенте и сервере и как архивный («призрачный»)
-счёт продолжает жить в истории операций.
+**English** · [Русский](account-archive.ru.md)
 
-## Задача, которую решаем
+How Finance Manager deletes or archives accounts, why accounts with transactions cannot be physically deleted and how the client and server preserve archived accounts in transaction history.
 
-Счёт связан с операциями (транзакциями). Если пользователь удаляет счёт, на котором
-**есть операции**, физическое удаление исказило бы историю и аналитику за прошлые
-периоды. Поэтому:
+## Problem
 
-- счёт **с операциями** не удаляется, а **архивируется** — пропадает из списков и
-  пикера, но остаётся в БД, чтобы старые операции могли показать его имя/валюту;
-- счёт **без операций** удаляется физически;
-- архивация **необратима** (раз-архивации нет).
+Deleting an account with transactions would distort historical data and analytics.
 
-Решение построено на **статусе счёта**, а не на булевом флаге — это зеркалит
-серверную модель и оставляет задел на будущее (скрытие счетов).
+- Archive accounts with transactions. They disappear from lists and pickers but retain their name and currency for historical records.
+- Physically delete accounts without transactions.
+- Archiving is irreversible.
 
-## Серверный контракт (источник истины)
+An account status mirrors the server model and leaves room for future support for hidden accounts.
 
-Бэкенд (`FinanceManagerBackend`) отдаёт у каждого счёта поле `status` — enum
-`EStatus`, сериализуемый **именами** через `JsonStringEnumConverter`:
+## Source-of-truth contract
+
+`FinanceManagerBackend` returns `status` as an `EStatus` enum, serialized by name through `JsonStringEnumConverter`.
 
 ```
-Active    // виден и доступен для операций
-Hidden    // скрыт из списков, но доступен для операций (зарезервировано)
-Deleted   // «архивный»: скрыт из списков и операций, но остаётся для истории
+Active    // visible and available for transactions
+Hidden    // hidden from lists, available for transactions (reserved)
+Deleted   // archived, excluded from lists and new transactions, retained for history
 ```
 
-Поведение эндпоинтов (`/api/v1/account`):
+Endpoints under `/api/v1/account`:
 
-| Метод | Поведение |
-|-------|-----------|
-| `GET /account` | возвращает счета, где `status != Deleted` (архивные **исключены** сервером) |
-| `GET /account/{id}` | возвращает счёт **с любым** статусом (нужно для истории) |
-| `POST` / `PUT` | тело **не содержит** `status`; `PUT` архивным счётом сбросил бы его в `Active` — поэтому архивацию через `PUT` слать нельзя |
-| `DELETE /account/{id}` | «умное» удаление: **нет операций** → физическое удаление; **есть операции** → `status = Deleted`; в обоих случаях `200 OK` |
+| Method | Behavior |
+|---|---|
+| `GET /account` | Returns accounts with `status != Deleted`. The server excludes archived accounts. |
+| `GET /account/{id}` | Returns any status for historical lookups. |
+| `POST` / `PUT` | The body omits `status`. Sending an archived account through `PUT` would reset it to `Active`. |
+| `DELETE /account/{id}` | Physically deletes accounts without transactions. Sets `status = Deleted` otherwise. Both return `200 OK`. |
 
-Ключевой вывод: **и удаление, и архивация инициируются одним запросом `DELETE`** —
-решение (снести или заархивировать) принимает сервер.
+Both actions use `DELETE`. The server decides which applies.
 
-## Клиентская модель
+## Client model
 
-Клиент зеркалит серверный enum, оставаясь offline-first (Room — SSOT).
+The offline-first client mirrors the enum. Room remains the source of truth.
 
-- **Домен** (`core:domain`): enum
-  [`AccountStatus`](../core/domain/src/main/java/soft/divan/financemanager/core/domain/model/AccountStatus.kt)
-  `{ Active, Hidden, Deleted }` c `fromWire(raw)` (неизвестное/пустое → `Active`, чтобы
-  дрейф enum или legacy-строки не скрыли счёт). Поле `Account.status: AccountStatus`.
-- **База** (`core:database`): `AccountEntity.status: String` хранит **имя** статуса.
-  `core:database` намеренно не зависит от `core:domain`, поэтому сущность держит строку
-  (как `TransactionEntity.type`), а преобразование строка↔enum живёт в data-слое.
-  Добавление поля — изменение схемы → **версия БД поднята** (см. `bd.md`).
-- **Data** (`core:data`): `AccountDto.status: String`; маппинг конвертирует на границе
-  (`fromWire` при чтении, `.name` при записи). `UpdateAccountRequestDto` статус **не несёт**.
+- `core:domain` defines [AccountStatus](../core/domain/src/main/java/soft/divan/financemanager/core/domain/model/AccountStatus.kt) with `Active`, `Hidden` and `Deleted`. `fromWire(raw)` maps unknown or empty values to `Active` to keep legacy accounts visible. `Account.status: AccountStatus` holds the result.
+- `core:database` stores the name in `AccountEntity.status: String`. It has no dependency on `core:domain`. As with `TransactionEntity.type`, the data layer converts strings and enums. Adding this field required a schema version bump. See [database](bd.md).
+- `core:data` uses `AccountDto.status: String`, `fromWire` on reads and `.name` on writes. `UpdateAccountRequestDto` omits status.
 
 ```
 DTO(status: String "Active"/"Hidden"/"Deleted")
@@ -64,98 +50,71 @@ DTO(status: String "Active"/"Hidden"/"Deleted")
 AccountEntity(status: String)   ← SSOT (Room)
    │  AccountStatus.fromWire(status)
    ▼
-Account(status: AccountStatus)  → презентация
+Account(status: AccountStatus)  → presentation
 ```
 
-Правило «архивный» одно на всех слоях: **`status == Deleted`**. `Hidden` пока трактуется
-как видимый (см. [«Про Hidden»](#про-hidden)).
+All layers use `status == Deleted` for archived accounts. `Hidden` is currently visible. See [Hidden status](#hidden-status).
 
-## Поток удаления/архивации
+## Deletion and archiving flow
 
-`AccountRepositoryImpl.delete(id)` считает наличие операций **локально** (для мгновенного
-offline-отражения и текста диалога) и в обоих случаях зовёт серверный `DELETE`. Отличается
-только локальная запись; какую именно судьбу применить после ответа сервера, определяет
-статус самой записи.
+`AccountRepositoryImpl.delete(id)` checks local transactions for immediate offline feedback and the dialog text. Both cases issue `DELETE`. The local status determines what happens after acknowledgement.
 
 ```mermaid
 flowchart TD
-    A["delete(id)"] --> B{"есть операции?\n(локально)"}
-    B -- "нет" --> C["status оставляем,\nsyncStatus = PENDING_DELETE"]
-    B -- "да"  --> D["status = Deleted,\nsyncStatus = PENDING_DELETE"]
-    C --> E["очередь outbox → DELETE /account/{id}"]
+    A["delete(id)"] --> B{"transactions?\n(locally)"}
+    B -- "no" --> C["keep status,\nsyncStatus = PENDING_DELETE"]
+    B -- "yes"  --> D["status = Deleted,\nsyncStatus = PENDING_DELETE"]
+    C --> E["outbox → DELETE /account/{id}"]
     D --> E
     E --> F{"status == Deleted?"}
-    F -- "нет" --> G["удаляем строку локально"]
-    F -- "да"  --> H["оставляем строку\n(SYNCED) — призрак"]
+    F -- "no" --> G["delete local row"]
+    F -- "yes"  --> H["keep row\n(SYNCED) — ghost"]
 ```
 
-- **Список/пикер**: [`AccountRepositoryImpl.getAll()`](../core/data/src/main/java/soft/divan/financemanager/core/data/repository/AccountRepositoryImpl.kt)
-  отдаёт только `status != Deleted` (и без `PENDING_DELETE`). Архивный счёт исчезает из UI
-  сразу — ещё до подтверждения сервером.
-- **История и аналитика**: операции архивного счёта остаются в «Сегодня», «Истории» и
-  «Анализе», суммы за прошлые периоды не меняются. Поэтому
-  [`GetTransactionsByPeriodUseCaseImpl`](../core/domain/src/main/java/soft/divan/financemanager/core/domain/usecase/impl/GetTransactionsByPeriodUseCaseImpl.kt)
-  собирает операции по `AccountRepository.getAllIncludingArchived()` — всем локальным счетам без
-  фильтра по статусу. `getAll()` для выборок операций не годится: с ним операции пропадали
-  из истории вместе со счётом.
-- **Синхронизация**: [`AccountOutboxSender`](../core/data/src/main/java/soft/divan/financemanager/core/data/outbox/impl/AccountOutboxSender.kt)
-  после успешного серверного `DELETE` по статусу решает: `Deleted` → оставить запись и пометить
-  `SYNCED`; иначе → удалить физически. `serverId == null` (счёт не был на сервере) — сетевого
-  вызова нет: архивную запись оставляем локально, обычную удаляем.
-- **Pull не воскрешает архив**: сервер исключает `Deleted` из `GET /account`, поэтому
-  архивный счёт не приедет обратно и останется призраком с корректным именем.
+- **Lists and pickers.** [AccountRepositoryImpl.getAll()](../core/data/src/main/java/soft/divan/financemanager/core/data/repository/AccountRepositoryImpl.kt) excludes `Deleted` and `PENDING_DELETE`. Archived accounts disappear immediately.
+- **History and analytics.** Transactions remain in Today, History and Analysis, preserving past totals. [GetTransactionsByPeriodUseCaseImpl](../core/domain/src/main/java/soft/divan/financemanager/core/domain/usecase/impl/GetTransactionsByPeriodUseCaseImpl.kt) uses `AccountRepository.getAllIncludingArchived()` to include all local accounts. Using `getAll()` would hide transactions with their accounts.
+- **Sync.** After a successful `DELETE`, [AccountOutboxSender](../core/data/src/main/java/soft/divan/financemanager/core/data/outbox/impl/AccountOutboxSender.kt) keeps `Deleted` rows and marks them `SYNCED`. It removes ordinary rows. If `serverId == null`, it applies the same local rule without a network call.
+- **Pull.** `GET /account` excludes archived accounts, so the ghost remains local with the correct name.
 
-## Отображение призрачного счёта в операциях
+## Ghost accounts in transaction history
 
-Пикер счёта для новой операции исключает архивные, но **старая** операция может ссылаться на
-уже архивный счёт: она видна в истории, и из неё открывается редактирование. Чтобы показать его имя:
+The picker excludes archived accounts. Existing transactions remain accessible and editable.
 
-- `TransactionViewModel` в режиме редактирования, если счёт операции **отсутствует** в
-  пикер-списке (он `Deleted` и отфильтрован `getAll`), подтягивает его по id через
-  `GetAccountByIdUseCase` (идёт в `getByLocalId`/`GET /{id}`, которые архивные не фильтруют);
-- `Account.toUi()` выставляет `archived = status == Deleted`, и экран рисует имя с пометкой
-  **«(архив)»**; выбрать такой счёт для новой операции нельзя.
+- If an archived account is missing from the picker, `TransactionViewModel` retrieves it via `GetAccountByIdUseCase`. Both `getByLocalId` and `GET /{id}` include archived accounts.
+- `Account.toUi()` sets `archived = status == Deleted`. The screen marks the account name as archived. New transactions cannot select it.
 
-## Адаптивный диалог удаления
+## Adaptive delete dialog
 
-`feature:account:impl` перед удалением показывает
-[`DeleteAccountDialog`](../feature/account/impl/src/main/java/soft/divan/financemanager/feature/account/impl/precenter/screens/DeleteAccountDialog.kt)
-с текстом по ситуации. Наличие операций определяет `HasAccountTransactionsUseCase`
-(поверх `TransactionRepository.hasTransactions`), результат кладётся в
-`AccountUiState.Success.hasTransactions`:
+`feature:account:impl` displays [DeleteAccountDialog](../feature/account/impl/src/main/java/soft/divan/financemanager/feature/account/impl/precenter/screens/DeleteAccountDialog.kt). `HasAccountTransactionsUseCase` uses `TransactionRepository.hasTransactions` and stores the result in `AccountUiState.Success.hasTransactions`.
 
-- есть операции → «Заархивировать счёт? …скрыт из списков, но операции сохранятся в истории»;
-- нет операций → «Удалить счёт? …удалён навсегда».
+- With transactions, the dialog asks whether to archive and explains that transactions stay in history.
+- Without transactions, it asks whether to delete permanently.
 
-## Про Hidden
+## Hidden status
 
-`Hidden` смоделирован в enum, но **пока не используется** (как и на бэкенде). Его семантика —
-«скрыт из списков, но доступен для операций» — потребует различать фильтрацию для списка счетов
-и для пикера операций. Сейчас `Hidden` трактуется как видимый/обычный, а «призраком» является
-только `Deleted`. Полноценная поддержка скрытия —
-[FM-130](https://github.com/IliaVoskoboinikov/Finance-Manager/issues/130).
+`Hidden` is reserved on both client and server. Hiding an account from lists while allowing transactions requires different filters for account lists and pickers. Today `Hidden` is visible and only `Deleted` is a ghost. See [FM-130](https://github.com/IliaVoskoboinikov/Finance-Manager/issues/130).
 
-## Ключевые файлы
+## Key files
 
-| Слой | Файл | Роль |
-|------|------|------|
-| domain | `core/domain/.../model/AccountStatus.kt` | enum + `fromWire` |
+| Layer | File | Role |
+|---|---|---|
+| domain | `core/domain/.../model/AccountStatus.kt` | Enum and `fromWire` |
 | domain | `core/domain/.../model/Account.kt` | `status: AccountStatus` |
 | domain | `core/domain/.../repository/TransactionRepository.kt` | `hasTransactions` |
-| domain | `core/domain/.../usecase/GetAccountByIdUseCase.kt` | резолв счёта по id (не фильтрует) |
-| domain | `core/domain/.../repository/AccountRepository.kt` | `getAll` (без архивных) / `getAllIncludingArchived` |
-| domain | `core/domain/.../usecase/impl/GetTransactionsByPeriodUseCaseImpl.kt` | операции за период по всем счетам, включая архивные |
-| data | `core/data/.../dto/AccountDto.kt` | поле `status` на проводе |
-| data | `core/data/.../mapper/AccountDataMapper.kt` | конвертация строка↔enum |
-| data | `core/data/.../repository/AccountRepositoryImpl.kt` | `delete` / фильтр `getAll` / `getAllIncludingArchived` |
-| data | `core/data/.../outbox/AccountOutboxSender.kt` | удаление на сервере: оставить архивную запись или удалить |
+| domain | `core/domain/.../usecase/GetAccountByIdUseCase.kt` | Unfiltered lookup by ID |
+| domain | `core/domain/.../repository/AccountRepository.kt` | `getAll` and `getAllIncludingArchived` |
+| domain | `core/domain/.../usecase/impl/GetTransactionsByPeriodUseCaseImpl.kt` | Transactions for all accounts including archived |
+| data | `core/data/.../dto/AccountDto.kt` | Wire `status` |
+| data | `core/data/.../mapper/AccountDataMapper.kt` | String and enum mapping |
+| data | `core/data/.../repository/AccountRepositoryImpl.kt` | `delete`, `getAll` filter and `getAllIncludingArchived` |
+| data | `core/data/.../outbox/AccountOutboxSender.kt` | Retain archived records or delete after server response |
 | database | `core/database/.../entity/AccountEntity.kt` | `status: String` |
-| feature | `feature/account/impl/.../HasAccountTransactionsUseCase.kt` | флаг для диалога |
-| feature | `feature/account/impl/.../screens/DeleteAccountDialog.kt` | адаптивный диалог |
+| feature | `feature/account/impl/.../HasAccountTransactionsUseCase.kt` | Dialog flag |
+| feature | `feature/account/impl/.../screens/DeleteAccountDialog.kt` | Adaptive dialog |
 | feature | `feature/transaction/impl/.../mapper/AccountPresenterMapper.kt` | `archived = status == Deleted` |
 
-## См. также
+## See also
 
-- [Локальная база данных](./bd.md) — локальная схема и правила версий/миграций.
-- [Synchronization](./synchronization.md) — как устроен фоновый синк.
-- [DomainResult & errors](./domain-result.md) — результаты и ошибки доменного слоя.
+- [Local database](./bd.md) — schema, versions and migrations.
+- [Synchronization](./synchronization.md) — background work.
+- [DomainResult and errors](./domain-result.md) — results and domain errors.

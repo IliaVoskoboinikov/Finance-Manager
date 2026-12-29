@@ -1,5 +1,7 @@
 # Coding Style & Quality
 
+**English** · [Русский](coding-style.ru.md)
+
 ## Kotlin Idioms
 *   **Immutability:** Use `val` for all properties unless mutation is strictly required. Use `data class` for models.
 *   **Scope Functions:** Use `apply`, `run`, `with`, `let`, and `also` appropriately to improve readability.

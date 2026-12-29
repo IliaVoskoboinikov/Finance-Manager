@@ -1,19 +1,19 @@
-# Модуляризация
+# Modularization
 
-В этом документе описана модульная архитектура проекта **Finance Manager**:
-какие есть типы модулей, как они зависят друг от друга и как мы применяем принципы
-модульности на практике.
+**English** · [Русский](modularization.ru.md)
 
-## Цели
+How Finance Manager organizes modules, manages dependencies and applies modular design.
 
-- Ускорить сборку и упростить инкрементальную компиляцию.
-- Обеспечить чёткие **границы ответственности** между частями приложения.
-- Облегчить повторное использование кода (особенно общих `core`‑модулей и `feature`‑API).
-- Упростить тестирование (возможность собирать и запускать отдельные модули).
+## Goals
 
-## Типы модулей и связи
+- Speed up builds and incremental compilation.
+- Define clear responsibilities.
+- Reuse shared core modules and feature APIs.
+- Build and test modules independently.
 
-Ниже показана упрощённая диаграмма модулей и их связей.
+## Module types and dependencies
+
+The diagram simplifies module relationships.
 
 ```mermaid
 
@@ -38,7 +38,7 @@ graph TB
 
     app[app]:::app
 
-%% App зависит на Core
+%% App depends on Core
     app --> common
     app --> database
     app --> data
@@ -47,11 +47,11 @@ graph TB
     app --> uikit
     app --> logging_error
 
-%% App зависит на Features
+%% App depends on Features
     app --> feature_api
     app --> feature_impl
 
-%% Feature паттерн
+%% Feature pattern
     feature_api --> core_feature_api
     feature_impl --> feature_api
     feature_impl --> data
@@ -59,7 +59,7 @@ graph TB
     feature_impl --> network
     feature_impl --> uikit
 
-%% Core взаимозависимости
+%% Core dependencies
     data --> common
     data --> database
     data --> network
@@ -74,7 +74,7 @@ graph TB
 
 ```
 
-Ниже показана полная диаграмма модулей и их связей.
+The complete diagram of the modules and their links is shown below.
 
 ```mermaid
 graph LR
@@ -278,137 +278,65 @@ graph LR
 
 ```
 
-## Документация модулей
+## Module documentation
 
-Каждый модуль в проекте **обязан иметь собственный `README.md`**,
-который описывает его назначение, ответственность и зависимости.
+Every module has an English `README.md` and a Russian `README.ru.md`. They explain purpose, responsibilities and dependencies, helping developers navigate the project and maintain architectural discipline.
 
-Это правило позволяет:
+### Module README
 
-- быстро понять роль модуля без чтения кода;
-- упростить навигацию по большому количеству модулей;
-- снизить порог входа для новых разработчиков;
-- поддерживать архитектурную дисциплину при росте проекта.
+Include the purpose, module type (`app`, `core`, `feature:api`, `feature:impl` or `utils`), dependencies, public contracts and important constraints.
 
-### README внутри модуля
+### Module index
 
-`README.md` каждого модуля должен содержать как минимум:
+See the [module list](modules.md).
 
-- краткое описание назначения модуля;
-- тип модуля (`app`, `core`, `feature:api`, `feature:impl`, `utils`);
-- **явный список зависимостей** (на какие модули он ссылается);
-- что именно модуль **предоставляет наружу**;
-- важные архитектурные или технические ограничения.
-
-### Список всех модулей проекта
-
-- [modules list](modules.md)
-
-### Типы модулей
+### Module types
 
 #### Application module
 
-- `:app`
-    - Точка входа (`App`, `MainActivity`).
-    - Конфигурация `Hilt`, навигация (`RootNavGraph`, `BottomNavGraph`, `FMNavigationBar`).
-    - Зависит от всех `feature:*:api` и `core:*` модулей.
+`:app` provides `App` and `MainActivity`, configures Hilt and navigation (`RootNavGraph`, `BottomNavGraph` and `FMNavigationBar`), and depends on all `feature:*:api` and `core:*` modules.
 
 #### Core modules (`core:*`)
 
-Общие инфраструктурные и доменные модули, не зависящие от конкретных фич:
+- `core:common` — shared utilities, extensions and base classes.
+- `core:domain` — models (`Account`, `Transaction`, `Category`, `Period`), interfaces (`AccountRepository`, `TransactionRepository`) and use cases (`GetAccountsUseCase`, `GetTransactionsByPeriodUseCase`).
+- `core:data` — repositories, Room, Retrofit, DataStore and local and remote sources.
+- `core:database` — Room configuration, `FinanceManagerDatabase`, DAO and migrations.
+- `core:network` — Retrofit, OkHttp, API interfaces, interceptors and connectivity monitoring.
+- `core:feature-api` — navigation and feature contracts.
+- `core:uikit` — common visual components, themes and UI utilities.
+- `core:logging-error` — logging and error handling.
 
-- `core:common`
-    - Общие утилиты, расширения, базовые классы.
-- `core:domain`
-    - Доменные модели (`Account`, `Transaction`, `Category`, `Period` и др.).
-    - Интерфейсы репозиториев (`AccountRepository`, `TransactionRepository` и т.п.).
-    - Use case’ы (`GetAccountsUseCase`, `GetTransactionsByPeriodUseCase`, и др.).
-- `core:data`
-    - Реализация репозиториев, работа с Room, Retrofit и DataStore.
-    - Инкапсуляция источников данных (локальные/удалённые).
-- `core:database`
-    - Конфигурация Room: `FinanceManagerDatabase`, DAO, миграции.
-- `core:network`
-    - Сетевой стек на базе Retrofit + OkHttp.
-    - Интерфейсы API, интерцепторы, мониторинг сети.
-- `core:feature-api`
-    - Общие контракты для навигации и интеграции фич.
-- `core:uikit`
-    - Общие визуальные компоненты, темы, утилиты для UI.
-- `core:logging-error`
-    - Общий модуль для логирования и обработки ошибок.
+Core modules may depend on each other, e.g. `core:data` → `core:database`. They cannot depend on `feature:*` or `app`.
 
-Правила:
+#### Feature modules (`feature:*:api` and `feature:*:impl`)
 
-- `core:*` модули **не зависят от `feature:*` и `app`**.
-- Допускаются зависимости `core:*` друг от друга (например, `core:data` → `core:database`).
+Each feature splits into `feature:<name>:api` for navigation contracts, interfaces and shared types, and `feature:<name>:impl` for Compose screens, components, ViewModels and DI.
 
-#### Feature modules (`feature:*:api` и `feature:*:impl`)
+- `feature:my-accounts:api` and `feature:my-accounts:impl` manage accounts.
+- `feature:transaction:api` and `feature:transaction:impl` create and edit transactions.
+- `feature:history:*`, `feature:analysis:*` and `feature:transactions-today:*` cover history and analytics.
+- `feature:settings:*`, `feature:languages:*`, `feature:design-app:*`, `feature:haptics:*` and `feature:sounds:*` manage locale, theme, sound and vibration.
+- `feature:security:*` covers security settings, PIN and access protection.
 
-Каждая фича разбита на два модуля:
+Feature APIs depend only on core. Implementations may depend on their API, core and other feature APIs. Avoid dependencies on other implementations. This supports reuse and prevents cycles.
 
-- `feature:<name>:api`
-    - Навигационные контракты и интерфейсы.
-    - Общие типы, которые могут использовать другие фичи или `app`.
-- `feature:<name>:impl`
-    - UI (Compose‑экраны, компоненты).
-    - ViewModel’и, DI‑модули.
-    - Зависимости от `core:*` (domain/data/uikit и т.д.).
+#### Utility modules
 
-Примеры:
-
-- `feature:my-accounts:api` / `feature:my-accounts:impl`
-    - Экран и логика управления счетами пользователя.
-- `feature:transaction:api` / `feature:transaction:impl`
-    - Создание/редактирование транзакций.
-- `feature:history:*`, `feature:analysis:*`, `feature:transactions-today:*`
-    - Разные срезы истории и аналитики.
-- `feature:settings:*`, `feature:languages:*`, `feature:design-app:*`, `feature:haptics:*`,
-  `feature:sounds:*`
-    - Настройки локали, темы, звука, вибрации.
-- `feature:security:*`
-    - Экран настройки безопасности, PIN, защита доступа.
-
-Правила:
-
-- `feature:*:api` **не** зависят от других `feature:*` (только от `core:*`).
-- `feature:*:impl` могут зависеть от:
-    - своего `:api`;
-    - `core:*` модулей;
-    - других `feature:*:api` (но не от `feature:*:impl`).
-
-Такой паттерн упрощает **переиспользование фич** в других приложениях и предотвращает
-циклические зависимости.
-
-#### Utils modules
-
-- `:sync`
-    - Модуль фоновой синхронизации (WorkManager, планирование задач, нотификации).
-    - Зависит от `core:data`, `core:network`, `core:domain`.
-- `:lint`
-    - Собственный Android Lint‑модуль.
+- `:sync` handles background sync, scheduling and notifications through WorkManager. It depends on `core:data`, `core:network` and `core:domain`.
+- `:lint` provides custom Android Lint checks.
 
 ## Build logic
 
-В директории `build-logic/` находятся convention‑плагины:
+`build-logic/` contains convention plugins in `:build-logic:convention`.
 
-- `:build-logic:convention`
-    - `AndroidAppConventionPlugin`
-    - `AndroidBaseConventionPlugin`
-    - `FeatureApiConventionPlugin`
-    - `FeatureImplConventionPlugin`
-    - `CoreConventionPlugin`
-    - `JvmLibraryConventionPlugin`
-    - `HiltConventionPlugin`
-    - `BuildTimeTrackerConventionPlugin`
+- `AndroidAppConventionPlugin`
+- `AndroidBaseConventionPlugin`
+- `FeatureApiConventionPlugin`
+- `FeatureImplConventionPlugin`
+- `CoreConventionPlugin`
+- `JvmLibraryConventionPlugin`
+- `HiltConventionPlugin`
+- `BuildTimeTrackerConventionPlugin`
 
-Через эти плагины автоматически:
-
-- применяются нужные плагины (`com.android.application`, `com.android.library`,
-  `org.jetbrains.kotlin.android`, `ksp`, `hilt` и т.п.);
-- подключаются общие зависимости (`core`/`uikit`/`logging-error` и др.);
-- подключается `ktlint`‑плагин ко всем Android/JVM модулям;
-- включаются общие настройки `Kotlin`/`Java` компилятора и Android Gradle Plugin.
-
-Это снижает дублирование и упрощает добавление новых модулей: достаточно подключить
-один из `soft.divan.*` плагинов в `build.gradle.kts` модуля.
+These apply plugins such as `com.android.application`, `com.android.library`, `org.jetbrains.kotlin.android`, `ksp` and `hilt`, add common dependencies (`core`, `uikit`, `logging-error`), enable `ktlint` for Android and JVM modules and configure Kotlin, Java and the Android Gradle Plugin. Use the appropriate `soft.divan.*` plugin in a new module's `build.gradle.kts`.

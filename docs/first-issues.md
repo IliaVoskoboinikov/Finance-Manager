@@ -1,5 +1,7 @@
 # First contributions
 
+**English** · [Русский](first-issues.ru.md)
+
 These are suggested scopes for existing issues. Check the linked issue and ask the maintainer before starting. Some tasks require an emulator. Start with the [fork guide](../CONTRIBUTING.md) and run commands from the project root.
 
 | Issue | Starting point | What to demonstrate | Check |

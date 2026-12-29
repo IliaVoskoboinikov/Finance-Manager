@@ -1,8 +1,10 @@
 # `:feature:security:api`
 
+**English** · [Русский](README.ru.md)
+
 ## Responsibility
 
-Предоставление API для безопасности приложения.
+Public API for app security.
 
 ## Module dependency graph
 

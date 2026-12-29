@@ -1,5 +1,7 @@
 # Security
 
+**English** · [Русский](security.ru.md)
+
 ## Secrets Management
 *   **Never** hardcode secrets, API keys, or tokens in source code.
 *   Build secrets (`API_TOKEN`, `YANDEX_CLIENT_ID`) are read from an environment variable, falling back to

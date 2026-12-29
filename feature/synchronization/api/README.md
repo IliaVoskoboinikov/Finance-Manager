@@ -1,8 +1,10 @@
 # `:feature:synchronization:api`
 
+**English** · [Русский](README.ru.md)
+
 ## Responsibility
 
-Предоставление API для настройки синхронизации данных.
+Public API for configuring data synchronization.
 
 ## Module dependency graph
 

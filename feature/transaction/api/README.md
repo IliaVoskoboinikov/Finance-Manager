@@ -1,8 +1,10 @@
 # `:feature:transaction:api`
 
+**English** · [Русский](README.ru.md)
+
 ## Responsibility
 
-Предоставление API для работы с транзакциями.
+Public API for transactions.
 
 ## Module dependency graph
 

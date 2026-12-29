@@ -1,8 +1,10 @@
 # `:feature:my-accounts:impl`
 
+**English** · [Русский](README.ru.md)
+
 ## Responsibility
 
-Обработка и отображение данных пользовательских счетов.
+Displays and manages user accounts.
 
 ## Module dependency graph
 

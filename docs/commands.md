@@ -1,57 +1,48 @@
-# 🛠 Полезные команды
+# Useful commands
 
-Шпаргалка по проекту **Finance Manager**: сборка, проверки, отчёты, графы и отладка на
-устройстве. Все команды запускаются **из корня репозитория** и проверены на этом проекте.
-Версии инструментов — в [`gradle/libs.versions.toml`](../gradle/libs.versions.toml) и
-[`gradle-wrapper.properties`](../gradle/wrapper/gradle-wrapper.properties).
+**English** · [Русский](commands.ru.md)
 
-> Подробности по каждой теме — в [`docs/`](README.md); ссылки указаны в конце разделов.
-> Задачи и известные проблемы — на [доске задач](https://github.com/users/IliaVoskoboinikov/projects/5).
+Run these commands from the repository root. See [version catalog](../gradle/libs.versions.toml) and [Gradle Wrapper](../gradle/wrapper/gradle-wrapper.properties) for tool versions.
 
-## Содержание
+> See the [documentation index](README.md) for more detail and the [board](https://github.com/users/IliaVoskoboinikov/projects/5) for tasks and known issues.
 
-- [Окружение и первый запуск](#окружение-и-первый-запуск)
-- [Сборка и установка](#сборка-и-установка)
-- [Тесты и покрытие](#тесты-и-покрытие)
-- [Стиль и статический анализ](#стиль-и-статический-анализ)
-- [Архитектура и граф модулей](#архитектура-и-граф-модулей)
-- [Карта навигации (nav-graph)](#карта-навигации-nav-graph)
-- [Размер приложения и время сборки](#размер-приложения-и-время-сборки)
-- [Полный прогон «как в CI»](#полный-прогон-как-в-ci)
-- [CI/CD: чем запускается какой пайплайн](#cicd-чем-запускается-какой-пайплайн)
-- [Gradle: флаги и диагностика](#gradle-флаги-и-диагностика)
-- [Если что-то сломалось](#если-что-то-сломалось)
-- [Эмулятор](#эмулятор)
-- [ADB: отладка на устройстве](#adb-отладка-на-устройстве)
-- [База данных](#база-данных)
-- [Где лежат отчёты](#где-лежат-отчёты)
+## Contents
+
+- [Environment and first launch](#environment-and-first-launch)
+- [Build and installation](#build-and-installation)
+- [Tests and coverage](#tests-and-coverage)
+- [Style and static analysis](#style-and-static-analysis)
+- [Architecture and module graph](#architecture-and-module-graph)
+- [Navigation map (nav-graph)](#navigation-map-nav-graph)
+- [App size and build time](#app-size-and-build-time)
+- [Full CI checks](#full-ci-checks)
+- [CI/CD workflows](#cicd-workflows)
+- [Gradle flags and diagnostics](#gradle-flags-and-diagnostics)
+- [Troubleshooting](#troubleshooting)
+- [Emulator](#emulator)
+- [ADB: device debugging](#adb-device-debugging)
+- [Database](#database)
+- [Report locations](#report-locations)
 
 ---
 
-## Окружение и первый запуск
+## Environment and first launch
 
 ### `local.properties`
 
-Файл не коммитится. Минимальный набор ключей:
+Keep the file out of Git. The minimum keys are:
 
-| Ключ | Зачем |
-|------|-------|
-| `sdk.dir` | путь к Android SDK (проставляет Android Studio) |
-| `API_TOKEN` | токен бэкенда → `BuildConfig.API_TOKEN` в `:core:network` |
-| `YANDEX_CLIENT_ID` | client_id Яндекс OAuth → `manifestPlaceholders` в `:app` |
+| Key | Purpose |
+|---|---|
+| `sdk.dir` | Android SDK path, populated by Android Studio |
+| `API_TOKEN` | Backend token → `BuildConfig.API_TOKEN` in `:core:network` |
+| `YANDEX_CLIENT_ID` | Yandex OAuth client ID → `manifestPlaceholders` in `:app` |
 
-Те же значения читаются из переменных окружения — так работает CI
-(`getSecret()` в `app/build.gradle.kts` и `core/network/build.gradle.kts`:
-сначала `System.getenv`, потом `local.properties`).
+CI uses environment variables. `getSecret()` in `app/build.gradle.kts` and `core/network/build.gradle.kts` checks `System.getenv` first and then `local.properties`.
 
 ### `app/google-services.json`
 
-**Необязателен.** Без него плагин `com.google.gms.google-services` пишет предупреждение
-(`missingGoogleServicesStrategy = WARN` в `AndroidAppFirebaseConventionPlugin`), а приложение
-работает без Firebase: нет Crashlytics и пушей. В git не хранится (`.gitignore`), в CI
-создаётся из секрета `GOOGLE_SERVICES_JSON` (base64) экшеном
-[`create-google-services`](../.github/actions/create-google-services/action.yml); без секрета
-шаг пропускается, а в релизной сборке (`cd_release.yml`) падает:
+Optional for local builds. Without it `com.google.gms.google-services` warns (`missingGoogleServicesStrategy = WARN` in `AndroidAppFirebaseConventionPlugin`). Firebase, Crashlytics and push notifications are unavailable. Git ignores the file. CI creates it from the database64 `GOOGLE_SERVICES_JSON` secret via [create-google-services](../.github/actions/create-google-services/action.yml). Without the secret the step is skipped and the release build (`cd_release.yml`) fails.
 
 ```bash
 echo "$GOOGLE_SERVICES_JSON" | base64 --decode > app/google-services.json
@@ -59,19 +50,19 @@ echo "$GOOGLE_SERVICES_JSON" | base64 --decode > app/google-services.json
 
 ### JDK
 
-| Где | JDK |
-|-----|-----|
-| Локально | **21** — Gradle-демон уже на нём (`./gradlew --version` → `Launcher JVM: 21`) |
-| CI | **21** (Temurin, [`init-gradle`](../.github/actions/init-gradle/action.yaml)) — во всех Gradle-джобах |
-| Рендер превью `navgraph` (Layoutlib) | **только 21** — на 17 падает `UnsupportedClassVersionError` и все превью выходят «no preview» |
+| Environment | JDK |
+|---|---|
+| Local | **21** for Gradle (`./gradlew --version` → `Launcher JVM: 21`) |
+| CI | **21** (Temurin, [init-gradle](../.github/actions/init-gradle/action.yaml)) for all Gradle jobs |
+| `navgraph` preview rendering (Layoutlib) | **21** only. JDK 17 throws `UnsupportedClassVersionError` and previews show “no preview”. |
 
 ```bash
-./gradlew --version        # какая JVM реально используется Gradle
-./gradlew javaToolchains   # какие JDK видит Gradle
-./gradlew --stop           # прибить демонов (после смены JDK — обязательно)
+./gradlew --version        # Gradle JVM
+./gradlew javaToolchains   # Available JDKs
+./gradlew --stop           # Stop daemons after changing JDK
 ```
 
-### Первая сборка
+### First build
 
 ```bash
 ./gradlew :app:installDebug
@@ -79,45 +70,40 @@ echo "$GOOGLE_SERVICES_JSON" | base64 --decode > app/google-services.json
 
 ---
 
-## Сборка и установка
+## Build and installation
 
-| Команда | Что делает |
-|---------|-----------|
-| `./gradlew :app:assembleDebug` | debug-APK → `app/build/outputs/apk/debug/app-debug.apk` |
-| `./gradlew :app:installDebug` | собрать и поставить на подключённое устройство/эмулятор |
-| `./gradlew :app:uninstallDebug` | снести debug-сборку |
-| `./gradlew :app:assembleRelease` | release-APK: R8 + shrink ресурсов + подпись (см. ниже) |
-| `./gradlew :app:bundleRelease` | AAB для Google Play |
-| `./gradlew :app:signingReport` | SHA-1 / SHA-256 отпечатки (нужны для Firebase и Яндекс OAuth) |
-| `./gradlew -q :app:printVersionName` | печатает `Const.VERSION_NAME`; ⚠️ не знает про `-PversionName` (см. [FM-75](https://github.com/IliaVoskoboinikov/Finance-Manager/issues/75)) |
-| `./gradlew clean` | снести `build/` |
+| Command | Purpose |
+|---|---|
+| `./gradlew :app:assembleDebug` | Debug APK → `app/build/outputs/apk/debug/app-debug.apk` |
+| `./gradlew :app:installDebug` | Build and install on the connected device or emulator |
+| `./gradlew :app:uninstallDebug` | Uninstall debug build |
+| `./gradlew :app:assembleRelease` | Release APK with R8, resource shrinking and signing |
+| `./gradlew :app:bundleRelease` | Google Play AAB |
+| `./gradlew :app:signingReport` | SHA-1 and SHA-256 fingerprints for Firebase and Yandex OAuth |
+| `./gradlew -q :app:printVersionName` | Prints `Const.VERSION_NAME` without considering `-PversionName`. See [FM-75](https://github.com/IliaVoskoboinikov/Finance-Manager/issues/75). |
+| `./gradlew clean` | Remove `build/` |
 
-### applicationId по типам сборки
+### applicationId by build type
 
 | Build type | applicationId |
 |------------|---------------|
 | `debug` | `soft.divan.financemanager.debug` (`applicationIdSuffix = ".debug"`) |
 | `release` | `soft.divan.financemanager` |
 
-Это важно для всех `adb`-команд ниже — на устройстве debug и release живут рядом.
+Debug and release coexist on the device. Select the corresponding ID in `adb` commands.
 
-### Релизная сборка локально
+### Local release build
 
-Версия задаётся проектными свойствами (иначе берётся `Const.VERSION_CODE` / `Const.VERSION_NAME`),
-пароли подписи — переменными окружения:
+Set the version through project properties or use the defaults `Const.VERSION_CODE` and `Const.VERSION_NAME`. Supply signing credentials through the environment.
 
 ```bash
 KEYSTORE_PASSWORD=… KEY_ALIAS=… KEY_PASSWORD=… \
 ./gradlew :app:assembleRelease -PversionName=0.1.0 -PversionCode=1000
 ```
 
-Keystore берётся из **`app/release.jks`** (`./gradlew :app:signingReport` покажет, куда именно
-смотрит конфиг). Файл `release.jks` в корне репозитория сборкой **не используется** — его надо
-положить в `app/`; в CI туда его кладёт CD-workflow из секрета `JKS_KS`.
+The build reads `app/release.jks`. Check the path with `./gradlew :app:signingReport`. A root-level `release.jks` is ignored. The CD workflow writes the `JKS_KS` secret to `app/`.
 
-Для локальной проверки R8 создай одноразовый ключ вне проекта. Подписанный им APK
-не предназначен для публикации. Исключи uploadCrashlyticsMappingFileRelease, чтобы
-не загружать mapping в Firebase. Запускай блок целиком в Bash.
+For local R8 verification, use a temporary key outside the project. The resulting APK is for testing only. Exclude `uploadCrashlyticsMappingFileRelease` to avoid uploading mapping data to Firebase. Run the entire block in Bash.
 
 ```bash
 (
@@ -135,379 +121,332 @@ Keystore берётся из **`app/release.jks`** (`./gradlew :app:signingRepor
 )
 ```
 
-Если `:app:minifyReleaseWithR8` падает на `Missing class …`, R8 сам пишет нужные правила в
-`app/build/outputs/mapping/release/missing_rules.txt`. Их переносят в `app/proguard-rules.pro`
-с комментарием, почему класса нет (пример — `-dontwarn kotlinx.parcelize.Parcelize` для Yandex
-ID SDK), и проверяют сценарий на release-сборке. В CI release собирает джоба `build-release` на
-каждом PR с изменениями кода (правки только `*.md` / `docs/**` её пропускают), а при падении
-выкладывает этот файл артефактом `r8-missing-rules` — см.
-[docs/ci-cd.md](ci-cd.md#как-устроены-отдельные-джобы).
+When `:app:minifyReleaseWithR8` reports `Missing class …`, R8 writes suggestions in `app/build/outputs/mapping/release/missing_rules.txt`. Add the necessary rules to `app/proguard-rules.pro` with a comment explaining the missing class, for example `-dontwarn kotlinx.parcelize.Parcelize` for Yandex ID SDK. Test the scenario in a release build. CI runs `build-release` on code PRs, skipping changes limited to `*.md` and `docs/**`. On failure it uploads `r8-missing-rules`. See [CI jobs](ci-cd.md#how-individual-jobs-work).
 
-В CD версия вычисляется из имени ветки `releases/**v.X.Y.Z`
-(`VERSION_CODE = MAJOR*1000000 + MINOR*1000 + PATCH`) — см. [docs/ci-cd.md](ci-cd.md).
+CD derives the version from `releases/**v.X.Y.Z` (`VERSION_CODE = MAJOR*1000000 + MINOR*1000 + PATCH`). See [CI/CD](ci-cd.md).
 
 ---
 
-## Тесты и покрытие
+## Tests and coverage
 
-| Команда | Что делает |
-|---------|-----------|
-| `./gradlew testDebugUnitTest` | все юнит-тесты Android-модулей (JVM + Robolectric) |
-| `./gradlew :core:domain:test :konsist:test :lint:test` | чистые JVM-модули — у них задача называется просто `test` |
-| `./gradlew :build-logic:convention:test` | тесты конвеншен-плагинов (included build, в Kover не попадает) |
-| `./gradlew :feature:<name>:impl:check` | полный набор проверок одного модуля (тесты + ktlint + lint) |
+| Command | Purpose |
+|---|---|
+| `./gradlew testDebugUnitTest` | Android unit tests (JVM and Robolectric) |
+| `./gradlew :core:domain:test :konsist:test :lint:test` | Pure JVM modules use `test` |
+| `./gradlew :build-logic:convention:test` | Convention plugin tests in the included build, outside Kover |
+| `./gradlew :feature:<name>:impl:check` | Tests, ktlint and lint for one module |
 
-Точечный запуск:
+Run specific tests:
 
 ```bash
-# Android-модуль
+# Android module
 ./gradlew :feature:transaction:impl:testDebugUnitTest --tests "*TransactionViewModel*"
 
-# JVM-модуль (:core:domain, :lint)
+# JVM module (:core:domain, :lint)
 ./gradlew :core:domain:test --tests "*GetTransactionsByPeriodUseCase*"
 ```
 
-> Инструментальных тестов в проекте **пока нет** — папки `src/androidTest` пустые, поэтому
-> `connectedDebugAndroidTest` ничего не выполняет. Они понадобятся для миграционных тестов
-> Room (см. [FM-107](https://github.com/IliaVoskoboinikov/Finance-Manager/issues/107); эмулятор в CI —
-> [FM-83](https://github.com/IliaVoskoboinikov/Finance-Manager/issues/83)).
+Run SQLCipher, Android Keystore and storage instrumentation tests on an emulator. See [device-tests.yml](../.github/workflows/device-tests.yml) and [demo verification](../app/README.MD#offline-demo).
 
-### Покрытие (Kover)
+```bash
+./gradlew :core:database:connectedDebugAndroidTest :core:security:connectedDebugAndroidTest :core:data:connectedDebugAndroidTest
+```
 
-⚠️ **Важно: ведущее двоеточие.** `:koverVerifyFull` — задача **корневого** проекта, она считает
-агрегированный отчёт и проверяет порог. Без двоеточия Gradle запустит одноимённую задачу
-**в каждом модуле**: посчитает по-модульные проценты, а гейт не сработает вовсе (правила
-`verify` заданы только в корневом `build.gradle.kts`). CI использует форму с двоеточием.
+### Coverage (Kover)
 
-| Команда | Что делает |
-|---------|-----------|
-| `./gradlew :koverLogFull` | одна строка `application line coverage: NN%` по всему проекту |
-| `./gradlew :koverHtmlReportFull` | HTML-отчёт → `build/reports/kover/htmlFull/index.html` |
-| `./gradlew :koverXmlReportFull` | XML-отчёт → `build/reports/kover/reportFull.xml` |
-| `./gradlew :koverVerifyFull` | гейт: падает, если ниже порога `minBound` |
+Keep the leading colon. `:koverVerifyFull` runs the root task and checks aggregate coverage. Without the colon Gradle runs the task in each module, where the root verification rule does not apply. CI uses the root task.
 
-Порог и список исключений (сгенерированный код, `@Composable`, `*Activity`, `*FeatureImpl`)
-живут в корневом [`build.gradle.kts`](../build.gradle.kts) — единственный источник истины.
+| Command | Purpose |
+|---|---|
+| `./gradlew :koverLogFull` | One `application line coverage: NN%` line for the project |
+| `./gradlew :koverHtmlReportFull` | HTML → `build/reports/kover/htmlFull/index.html` |
+| `./gradlew :koverXmlReportFull` | XML → `build/reports/kover/reportFull.xml` |
+| `./gradlew :koverVerifyFull` | Fail below `minBound` |
 
-📖 [docs/testing.md](testing.md)
+Root [build.gradle.kts](../build.gradle.kts) defines thresholds and exclusions for generated code, `@Composable`, `*Activity` and `*FeatureImpl`. See [testing](testing.md).
 
 ---
 
-## Стиль и статический анализ
+## Style and static analysis
 
-| Команда | Что делает |
-|---------|-----------|
-| `./gradlew --continue ktlintCheck` | проверка форматирования всех модулей |
-| `./gradlew --continue ktlintFormat` | автоформатирование |
-| `./gradlew ktlintGenerateBaseline` | baseline ktlint |
-| `./gradlew detekt` | статический анализ; одна агрегированная задача на весь проект |
-| `./gradlew detektBaseline` | снять baseline detekt (чтобы он применялся, путь надо прописать в `detekt { baseline = … }`) |
-| `./gradlew lint` | Android Lint + кастомные правила модуля `:lint` (например `OldDate`) |
-| `./gradlew :app:lintDebug` | lint по одному варианту одного модуля (быстрее) |
-| `./gradlew lintFix` | применить безопасные автофиксы |
-| `./gradlew updateLintBaseline` | обновить baseline Android Lint |
+| Command | Purpose |
+|---|---|
+| `./gradlew --continue ktlintCheck` | Check formatting in all modules |
+| `./gradlew --continue ktlintFormat` | Apply formatting |
+| `./gradlew ktlintGenerateBaseline` | Generate a ktlint baseline |
+| `./gradlew detekt` | Analyze the project in one aggregate task |
+| `./gradlew detektBaseline` | Generate a baseline and configure its path in `detekt { baseline = … }` |
+| `./gradlew lint` | Android Lint plus custom `:lint` rules such as `OldDate` |
+| `./gradlew :app:lintDebug` | Check a single variant for faster feedback |
+| `./gradlew lintFix` | Apply safe fixes |
+| `./gradlew updateLintBaseline` | Update the Android Lint baseline |
 
-Конфиги: [`config/detekt/detekt.yml`](../config/detekt/detekt.yml), ktlint настраивается в
-блоке `subprojects { … }` корневого `build.gradle.kts`.
-
-📖 [docs/agents/coding-style.md](agents/coding-style.md)
+See [Detekt configuration](../config/detekt/detekt.yml) and the `subprojects { … }` block in root `build.gradle.kts` for ktlint. See [coding style](agents/coding-style.md).
 
 ---
 
-## Архитектура и граф модулей
+## Architecture and module graph
 
-| Команда | Что делает |
-|---------|-----------|
-| *(любой запуск Gradle)* | `CheckConventionsPlugin` — **реальная** проверка архитектуры: core ↛ feature, api ↛ impl, impl ↛ impl, применение конвеншен-плагинов |
-| `./gradlew :app:assertModuleGraph` | проверяет граф модулей по правилам `ModuleGraphConventionPlugin`: высота не больше 6 рёбер, запрещённые рёбра (`:core:domain` → data-слой, `core`/`feature`/`:sync` → `:app`, `:sync` и `core` → `feature`, `:api` → `:impl`) |
-| `./gradlew :app:generateModulesGraphStatistics` | статистика графа: число модулей, рёбер, высота, самый длинный путь |
-| `./gradlew :app:generateModulesGraphvizText -Pmodules.graph.output.gv=docs/graphs/modules_prodget/all_modules` | DOT-описание графа модулей |
-| `./gradlew projects` | дерево всех модулей проекта |
+| Command | Purpose |
+|---|---|
+| Any Gradle run | `CheckConventionsPlugin` checks plugins and forbids core → feature, api → impl and impl → impl dependencies |
+| `./gradlew :app:assertModuleGraph` | `ModuleGraphConventionPlugin` enforces six edges maximum and forbids domain → data, core/feature/sync → app, sync/core → feature and api → impl |
+| `./gradlew :app:generateModulesGraphStatistics` | Module count, edge count, height and longest path |
+| `./gradlew :app:generateModulesGraphvizText -Pmodules.graph.output.gv=docs/graphs/modules_prodget/all_modules` | DOT graph |
+| `./gradlew projects` | Project tree |
 
-Отрисовать DOT в PNG (нужен graphviz: `brew install graphviz`):
+Render DOT with Graphviz (`brew install graphviz`):
 
 ```bash
 dot -Tpng docs/graphs/modules_prodget/all_modules -o docs/graphs/modules_prodget/all_modules.png
 ```
 
-Зависимости модуля:
+Inspect dependencies:
 
 ```bash
 ./gradlew :feature:transaction:impl:dependencies --configuration debugRuntimeClasspath
 ./gradlew :app:dependencyInsight --configuration debugRuntimeClasspath --dependency retrofit
 ```
 
-Отчёт AGP о «лишних/недостающих» зависимостях (эвристика — к советам относиться критично,
-он, например, предлагает выкинуть BOM'ы):
+AGP reports potentially redundant or missing dependencies. Review suggestions carefully because the heuristic may recommend removing BOMs.
 
 ```bash
 ./gradlew :app:analyzeDebugDependencies
 cat app/build/intermediates/analyze_dependencies_report/debug/analyzeDebugDependencies/analyzeDependencies/dependenciesReport.json
 ```
 
-📖 [docs/modularization.md](modularization.md), [docs/modules.md](modules.md)
+See [modularization](modularization.md) and [modules](modules.md).
 
 ---
 
-## Архитектура: Aalekh
+## Architecture: Aalekh
 
-Плагин **Aalekh** реально проверяет архитектуру графа модулей (слои, изоляция фич,
-reachability, циклы, метрики) — то, что `assertModuleGraph` сейчас не делает. Применяется в
-[`settings.gradle.kts`](../settings.gradle.kts), настраивается блоком `aalekh { }` в корневом
-[`build.gradle.kts`](../build.gradle.kts). Все задачи — в группе `aalekh`.
+Aalekh checks layers, feature isolation, reachability, cycles and metrics beyond `assertModuleGraph`. Apply it in [settings.gradle.kts](../settings.gradle.kts) and configure `aalekh { }` in root [build.gradle.kts](../build.gradle.kts).
 
-| Команда | Что делает |
-|---------|-----------|
-| `./gradlew aalekhReport` | интерактивный HTML-отчёт → `build/reports/aalekh/index.html` (+ `aalekh-metrics.csv`) |
-| `./gradlew aalekhCheck` | ⚠️ проверка правил; падает на ERROR-нарушениях. Висит на `check`, блокирует CI |
-| `./gradlew aalekhExtract` | граф модулей в JSON → `build/tmp/aalekh/graph.json` |
-| `./gradlew aalekhBaseline` | заморозить текущие нарушения → `config/aalekh/aalekh-baseline.json` (коммитим) |
-| `./gradlew aalekhSnapshot` | слепок архитектуры → `config/aalekh/aalekh-snapshot.json` (коммитим; нужен для `aalekhDiff`) |
-| `./gradlew aalekhDiff` | что изменилось в архитектуре vs снапшот → `aalekh-diff.md` (коммент в PR) |
-| `./gradlew aalekhMermaid` | диаграмма графа → `aalekh-graph.mmd` / `.md` / `.dot` |
-| `./gradlew aalekhDocs` | Markdown-документация архитектуры → `build/reports/aalekh/docs/` |
-| `./gradlew aalekhMainSequence` | abstractness/instability/distance per module → `aalekh-main-sequence.md` / `.json` |
-| `./gradlew aalekhTemporal` | change-coupling и hotspots из git-истории → `aalekh-temporal.md` / `.json` |
-| `./gradlew aalekhAffected` | модули, задетые диффом, и их blast radius → `aalekh-affected.md` / `.json` |
-| `./gradlew aalekhMetrics` | значения кастомных `MetricProvider` → `aalekh-custom-metrics.md` / `.json` |
+| Command | Purpose |
+|---|---|
+| `./gradlew aalekhReport` | Interactive `build/reports/aalekh/index.html` and `aalekh-metrics.csv` |
+| `./gradlew aalekhCheck` | Fail on ERROR, part of `check` and blocking CI |
+| `./gradlew aalekhExtract` | JSON → `build/tmp/aalekh/graph.json` |
+| `./gradlew aalekhBaseline` | Record accepted violations in `config/aalekh/aalekh-baseline.json` |
+| `./gradlew aalekhSnapshot` | Snapshot `config/aalekh/aalekh-snapshot.json` for diffs |
+| `./gradlew aalekhDiff` | Compare against snapshot → `aalekh-diff.md` and PR comment |
+| `./gradlew aalekhMermaid` | Graph → `aalekh-graph.mmd`, `.md` and `.dot` |
+| `./gradlew aalekhDocs` | Markdown → `build/reports/aalekh/docs/` |
+| `./gradlew aalekhMainSequence` | Abstractness, instability and distance → `aalekh-main-sequence.md` and `.json` |
+| `./gradlew aalekhTemporal` | Change coupling and hotspots → `aalekh-temporal.md` and `.json` |
+| `./gradlew aalekhAffected` | Affected modules and impact → `aalekh-affected.md` and `.json` |
+| `./gradlew aalekhMetrics` | Custom `MetricProvider` values → `aalekh-custom-metrics.md` and `.json` |
 
-Отчёт открывается вручную (в CI-конфиге автооткрытие браузера выключено):
+Open the report manually:
 
 ```bash
 open build/reports/aalekh/index.html
 ```
 
-Типовой цикл при осознанном изменении графа (новый модуль/ребро): внести правку →
-`./gradlew aalekhCheck` (если правило поймало новое нарушение — починить или, если оно
-принято, пересобрать baseline) → при изменении структуры обновить снапшот и закоммиченный отчёт:
+After an intentional change, run `./gradlew aalekhCheck`. Fix new violations or update the baseline only for accepted changes. For structural changes refresh the snapshot and committed reports.
 
 ```bash
-./gradlew aalekhBaseline aalekhSnapshot       # обновить заморозку и снапшот
-./gradlew aalekhReport aalekhMermaid          # перегенерировать отчёт и диаграмму
+./gradlew aalekhBaseline aalekhSnapshot       # Update baseline and snapshot
+./gradlew aalekhReport aalekhMermaid          # Regenerate report and diagram
 cp build/reports/aalekh/index.html    docs/graphs/aalekh/index.html
-cp build/reports/aalekh/aalekh-graph.md docs/graphs/aalekh/graph.md
-# закоммитить: config/aalekh/*.json, docs/graphs/aalekh/**
+python3 .github/scripts/update_aalekh_graph.py
+# Commit: config/aalekh/*.json, docs/graphs/aalekh/**
 ```
 
-Закоммиченная копия отчёта — [`docs/graphs/aalekh/index.html`](graphs/aalekh/index.html),
-диаграмма графа — [`docs/graphs/aalekh/graph.md`](graphs/aalekh/graph.md).
-
-📖 [docs/aalekh.md](aalekh.md)
+See the [report](graphs/aalekh/index.html), [graph](graphs/aalekh/graph.md) and [Aalekh guide](aalekh.md).
 
 ---
 
-## Карта навигации (nav-graph)
+## Navigation map (nav-graph)
 
-Граф экранов собирается из аннотаций `@NavDestination` / `@NavEdge` / `@NavPreview`
-плагином `compose-nav-graph`.
+`compose-nav-graph` reads `@NavDestination`, `@NavEdge` and `@NavPreview`.
 
-| Команда | Что делает |
-|---------|-----------|
-| `./gradlew navCheck` | ⚠️ обязательна после правки навигации: падает, если граф разошёлся с `*/nav/*.nav` (в CI — джоба `nav-graph`) |
-| `./gradlew navDump` | перезаписать `.nav`-бейзлайны (коммитим вместе с изменением графа) |
-| `./gradlew :app:aggregateNavGraph` | склеить графы всех модулей → `app/build/navgraph-aggregated/nav-graph.json` |
-| `./gradlew :app:exportNavGraphHtml` | интерактивный HTML-граф → `app/build/navgraph/` |
-| `./gradlew :app:exportNavGraphImage` | PNG-граф → `app/build/navgraph/` |
-| `./gradlew :app:exportPreviewGalleryHtml` | галерея всех `@Preview` (HTML) → `app/build/navgallery/` |
-| `./gradlew :app:exportPreviewGalleryImage` | галерея всех `@Preview` (PNG) → `app/build/navgallery/` |
-| **`./gradlew :app:exportNavGraphToDocs`** | **экспорт графа и галереи сразу в `docs/graphs/nav_graph/`** — эту папку коммитим |
+| Command | Purpose |
+|---|---|
+| `./gradlew navCheck` | Required after navigation changes. Compare against `*/nav/*.nav` in CI `nav-graph`. |
+| `./gradlew navDump` | Refresh and commit `.nav` baselines |
+| `./gradlew :app:aggregateNavGraph` | Merge graphs → `app/build/navgraph-aggregated/nav-graph.json` |
+| `./gradlew :app:exportNavGraphHtml` | Interactive HTML → `app/build/navgraph/` |
+| `./gradlew :app:exportNavGraphImage` | PNG → `app/build/navgraph/` |
+| `./gradlew :app:exportPreviewGalleryHtml` | HTML gallery → `app/build/navgallery/` |
+| `./gradlew :app:exportPreviewGalleryImage` | PNG gallery → `app/build/navgallery/` |
+| **`./gradlew :app:exportNavGraphToDocs`** | Export map and gallery to `docs/graphs/nav_graph/` for commit |
 
-Рендер миниатюр требует **JDK 21**. Если Gradle-JVM у вас 17 — задайте её точечно:
+Thumbnail rendering requires JDK 21. Override JDK 17 for one invocation on macOS:
 
 ```bash
 JAVA_HOME=$(/usr/libexec/java_home -v 21) ./gradlew :app:exportNavGraphToDocs
 ```
 
-Типовой цикл после добавления экрана: разметить аннотациями → `./gradlew navDump` →
-закоммитить `.nav` → при желании `:app:exportNavGraphToDocs`.
-
-📖 [docs/nav-graph.md](nav-graph.md), [docs/navigation3.md](navigation3.md)
+Annotate new screens, run `./gradlew navDump`, commit `.nav` and refresh the exported documentation. See [graph generation](nav-graph.md) and [Navigation 3](navigation3.md).
 
 ---
 
-## Размер приложения и время сборки
+## App size and build time
 
-| Команда | Что делает |
-|---------|-----------|
-| `./gradlew :app:analyzeDebugBundle --no-configuration-cache` | отчёт Ruler → `app/build/reports/ruler/debug/report.html` (+ `report.json`) |
-| `./gradlew :app:assembleDebug` | побочно пишет тайминги задач → `app/build/reports/buildTimeTracker/build.csv` |
-| `./gradlew :app:assembleDebug --profile` | HTML-профиль сборки → `build/reports/profile/` |
+| Command | Purpose |
+|---|---|
+| `./gradlew :app:analyzeDebugBundle --no-configuration-cache` | Ruler → `app/build/reports/ruler/debug/report.html` and `report.json` |
+| `./gradlew :app:assembleDebug` | Task timings → `app/build/reports/buildTimeTracker/build.csv` |
+| `./gradlew :app:assembleDebug --profile` | HTML profile → `build/reports/profile/` |
 
-> ⚠️ Ruler **несовместим с configuration cache** (он включён в `gradle.properties`), поэтому без
-> `--no-configuration-cache` задача падает с
-> `error writing value of type 'kotlin.SynchronizedLazyImpl'`. В CI это работает потому, что там
-> Gradle всегда запускается с `--no-configuration-cache`.
+Ruler requires `--no-configuration-cache` to avoid `error writing value of type 'kotlin.SynchronizedLazyImpl'`. CI uses that flag.
 
 ---
 
-## Полный прогон «как в CI»
+## Full CI checks
 
-CI гоняет джобы: `assembleDebug`, `assembleRelease` (одноразовый ключ подписи), `test`,
-`koverVerifyFull`, `lint`, `detekt`, `ktlintCheck`, `:app:assertModuleGraph`, `aalekhCheck`,
-размер приложения, время сборки и `nav-graph` (`navCheck` + карта навигации).
-
-Локальный эквивалент перед пушем (проверено — проходит целиком):
+CI covers debug and release builds, tests, coverage, lint, Detekt, ktlint, dependency and graph checks, app size, timings and navigation.
 
 ```bash
 ./gradlew assembleDebug testDebugUnitTest :core:domain:test :konsist:test :lint:test \
           :koverVerifyFull lint detekt ktlintCheck navCheck :app:assertModuleGraph aalekhCheck
 ```
 
-Release с R8 этот прогон не собирает: ему нужен ключ подписи. Если менялись зависимости или
-`app/proguard-rules.pro`, отдельно запусти команду из
-[«Релизная сборка локально»](#релизная-сборка-локально) — одноразовая подпись.
-
-Быстрая проверка одного затронутого модуля:
+For R8 run the [local release build](#local-release-build) with disposable signing. For a single affected module:
 
 ```bash
 ./gradlew :feature:<name>:impl:check ktlintCheck detekt
 ```
 
-Флаги, которыми CI запускает Gradle (полезно воспроизвести при странных падениях):
+To reproduce CI flags:
 
 ```bash
 ./gradlew <task> --parallel --stacktrace --no-configuration-cache --no-daemon
 ```
 
-📖 [docs/ci-cd.md](ci-cd.md)
+See [CI/CD](ci-cd.md).
 
 ---
 
-## CI/CD: чем запускается какой пайплайн
+## CI/CD workflows
 
-Пайплайны триггерятся **именем ветки** — отдельной команды «запустить CD» нет, достаточно пуша.
+| Workflow | Trigger | Purpose |
+|---|---|---|
+| [ci.yml](../.github/workflows/ci.yml) | Push to master, PR, `workflow_call` from `cd_release.yml` | Build and quality gates. Documentation-only changes skip code jobs. |
+| [board.yml](../.github/workflows/board.yml) | `feature/FM-*` pushes and PR events | Board statuses and weekly digest |
+| [cd_tests.yml](../.github/workflows/cd_tests.yml) | Push to `tests/**` | Debug distribution via Firebase |
+| [cd_release.yml](../.github/workflows/cd_release.yml) | Push to `releases/**` ending in `v.X.Y.Z` | Signed APK and AAB, Play draft, Telegram report and GitHub release draft |
+| [pages.yml](../.github/workflows/pages.yml) | Successful master push CI via `workflow_run` | Navigation and Aalekh reports on GitHub Pages |
 
-| Workflow | Триггер | Что делает |
-|----------|---------|-----------|
-| [`ci.yml`](../.github/workflows/ci.yml) | `push` в `master`, `pull_request`, `workflow_call` из `cd_release.yml`; правка только `**/*.md` / `docs/**` пропускает джобы кода | джобы проверок (сборка, тесты, покрытие, линтеры, граф модулей, `aalekhCheck`, `navCheck` с картой навигации) + отчёты |
-| [`board.yml`](../.github/workflows/board.yml) | `push` в `feature/FM-*`, события PR | карточка задачи на доске: In Progress / In Review, недельная сводка |
-| [`cd_tests.yml`](../.github/workflows/cd_tests.yml) | `push` в `tests/**` | тестовая сборка + раздача в Firebase App Distribution |
-| [`cd_release.yml`](../.github/workflows/cd_release.yml) | `push` в `releases/**`, имя обязано заканчиваться на `v.X.Y.Z` | подписанные APK + AAB, публикация в Play, отчёт в Telegram, черновик GitHub Release (`0.x` — pre-release) |
-| [`pages.yml`](../.github/workflows/pages.yml) | зелёный CI на `push` в `master` (`workflow_run`) | отчёты навигации и Aalekh → GitHub Pages |
+A release branch pointing at an existing commit may not trigger a run because of `paths-ignore`. Check the run list before manually dispatching to avoid duplicate releases.
 
 ```bash
-# запустить релизный пайплайн версии 1.2.3
+# Start the release pipeline for 1.2.3
 git push origin HEAD:releases/v.1.2.3
 
-# ветка указывает на уже запушенный коммит (например, на master) — push может не запустить
-# релиз (paths-ignore). Сначала проверь, есть ли прогон, и только если нет — запусти вручную,
-# иначе релиз соберётся дважды
+# A branch pointing at an existing commit may not trigger a release.
+# Check for an existing run before manual dispatch.
+# Otherwise the release will build twice.
 gh run list --workflow cd_release.yml --branch releases/v.1.2.3
 gh workflow run cd_release.yml --ref releases/v.1.2.3
 ```
 
 ---
 
-## Gradle: флаги и диагностика
+## Gradle flags and diagnostics
 
-| Команда / флаг | Зачем |
-|----------------|-------|
-| `./gradlew --stop` | остановить демонов (после смены JDK, при странных ошибках) |
-| `./gradlew clean` | удалить `build/` |
-| `--continue` | не останавливаться на первой ошибке (удобно для `ktlintCheck` / `detekt`) |
-| `--offline` | сборка без обращения к сети |
-| `--no-configuration-cache` | configuration cache включён в `gradle.properties`; отключить, если плагин с ним не дружит (Ruler) |
-| `--rerun-tasks` | игнорировать up-to-date и build cache |
-| `--refresh-dependencies` | перекачать зависимости |
-| `--profile` | HTML-профиль сборки |
-| `-Pmodules.graph.output.gv=…` | путь вывода DOT-графа модулей |
-| `-PversionName=` / `-PversionCode=` | версия сборки (читаются в `AndroidAppConventionPlugin`) |
-| `./gradlew tasks --all` | все задачи проекта |
-| `./gradlew :app:tasks` | задачи одного модуля, сгруппированные |
-| `./gradlew help --task <task>` | описание задачи и в каких модулях она есть |
-| `./gradlew properties` | значения проектных свойств |
-| `./gradlew buildEnvironment` | JDK демона и зависимости buildscript (версии плагинов) |
-| `./gradlew :app:kotlinDslAccessorsReport` | доступные type-safe аксессоры Kotlin DSL |
+| Command | Purpose |
+|---|---|
+| `./gradlew --stop` | Stop daemons after JDK changes or errors |
+| `./gradlew clean` | Remove `build/` |
+| `--continue` | Continue after failures, useful for `ktlintCheck` and `detekt` |
+| `--offline` | Build offline |
+| `--no-configuration-cache` | Disable configuration caching for incompatible plugins such as Ruler |
+| `--rerun-tasks` | Ignore up-to-date checks and build cache |
+| `--refresh-dependencies` | Refresh dependencies |
+| `--profile` | Generate HTML profile |
+| `-Pmodules.graph.output.gv=…` | DOT output path |
+| `-PversionName=` / `-PversionCode=` | Set version in `AndroidAppConventionPlugin` |
+| `./gradlew tasks --all` | List all tasks |
+| `./gradlew :app:tasks` | List app tasks by group |
+| `./gradlew help --task <task>` | Task description and modules |
+| `./gradlew properties` | Project properties |
+| `./gradlew buildEnvironment` | Daemon JDK and plugin dependencies |
+| `./gradlew :app:kotlinDslAccessorsReport` | Type-safe Kotlin DSL accessors |
 
-Версии всех библиотек и плагинов — в [`gradle/libs.versions.toml`](../gradle/libs.versions.toml),
-конвеншен-плагины `soft.divan.*` — в [`build-logic/`](../build-logic/).
+See [version catalog](../gradle/libs.versions.toml) and [convention plugins](../build-logic/).
 
 ---
 
-## Если что-то сломалось
+## Troubleshooting
 
 ```bash
-./gradlew --stop                                   # 1. прибить демонов
-./gradlew <task> --no-configuration-cache          # 2. исключить configuration cache
-./gradlew clean <task>                             # 3. чистая сборка модуля/проекта
-./gradlew <task> --refresh-dependencies            # 4. перекачать зависимости
-rm -rf .gradle build */build                       # 5. локальный кэш проекта
+./gradlew --stop                                   # 1. Stop daemons
+./gradlew <task> --no-configuration-cache          # 2. Disable configuration cache
+./gradlew clean <task>                             # 3. Clean module or project build
+./gradlew <task> --refresh-dependencies            # 4. Refresh dependencies
+rm -rf .gradle build */build                       # 5. Local project cache
 ```
 
-Куда смотреть при падении:
-
-| Симптом | Отчёт |
-|---------|-------|
-| «Configuration cache state could not be cached» | `build/reports/configuration-cache/**/configuration-cache-report.html` |
-| Любые предупреждения/проблемы сборки | `build/reports/problems/problems-report.html` |
-| Падение R8 в release | `app/build/outputs/mapping/release/missing_rules.txt` |
+| Symptom | Report |
+|---|---|
+| Configuration cache failure | `build/reports/configuration-cache/**/configuration-cache-report.html` |
+| Build warnings and problems | `build/reports/problems/problems-report.html` |
+| R8 release failure | `app/build/outputs/mapping/release/missing_rules.txt` |
 
 ---
 
-## Эмулятор
+## Emulator
 
-`emulator` не лежит в `PATH` — он в Android SDK (`sdk.dir` из `local.properties`,
-на macOS по умолчанию `~/Library/Android/sdk`):
+Locate `emulator` under the Android SDK (`sdk.dir` in `local.properties`). The default macOS path is `~/Library/Android/sdk`.
 
 ```bash
 EMU=~/Library/Android/sdk/emulator/emulator
-$EMU -list-avds                                    # какие AVD есть
-$EMU -avd Pixel_7 -no-snapshot-save -no-boot-anim & # запустить в фоне
-adb wait-for-device                                 # дождаться подключения
-adb shell getprop sys.boot_completed                # "1" = система загрузилась
-adb emu kill                                        # выключить
+$EMU -list-avds                                    # List AVDs
+$EMU -avd Pixel_7 -no-snapshot-save -no-boot-anim & # Start in background
+adb wait-for-device                                 # Wait for device
+adb shell getprop sys.boot_completed                # "1" = System booted
+adb emu kill                                        # Stop emulator
 ```
 
 ---
 
-## ADB: отладка на устройстве
+## ADB: device debugging
 
-Ниже подразумевается debug-сборка; для release замените пакет на `soft.divan.financemanager`.
+For release, use `soft.divan.financemanager` instead of the debug package.
 
 ```bash
 PKG=soft.divan.financemanager.debug
 ```
 
-### Установка и запуск
+### Installation and launch
 
 ```bash
-adb devices -l                                 # список устройств
+adb devices -l                                 # List devices
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 adb shell am start -n $PKG/soft.divan.financemanager.presenter.MainActivity
 adb shell am force-stop $PKG
-adb shell pm clear $PKG                        # сбросить данные (БД, DataStore, PIN)
+adb shell pm clear $PKG                        # Clear database, DataStore and PIN
 adb shell dumpsys package $PKG | grep -E "versionName|versionCode"
 adb uninstall $PKG
 ```
 
-### Логи
+### Logs
 
 ```bash
-adb logcat -c                                            # очистить буфер
-adb logcat --pid=$(adb shell pidof -s $PKG)              # только наш процесс
-adb logcat --pid=$(adb shell pidof -s $PKG) "*:E"        # только ошибки
-adb logcat -d -s SyncWorker WM-WorkerWrapper             # по тегам, разово
+adb logcat -c                                            # Clear buffer
+adb logcat --pid=$(adb shell pidof -s $PKG)              # App process only
+adb logcat --pid=$(adb shell pidof -s $PKG) "*:E"        # Errors only
+adb logcat -d -s SyncWorker WM-WorkerWrapper             # One snapshot by tag
 ```
 
-> В zsh шаблон приоритета обязательно в кавычках (`"*:E"`), иначе шелл попытается развернуть `*`.
+Quote `"*:E"` in zsh to prevent glob expansion.
 
-### Данные приложения
+### App data
 
 ```bash
 adb shell run-as $PKG ls databases              # finance_manager_db.db (+ -wal, -shm)
 adb shell run-as $PKG ls files/datastore        # session/token/sync/haptics/languages/currency…
-adb shell run-as $PKG ls shared_prefs           # хранилище хэша PIN (feature:security)
+adb shell run-as $PKG ls shared_prefs           # PIN hash storage (feature:security)
 ```
 
-Файлы создаются лениво — БД появится только после того, как экран реально к ней обратится,
-а `*_preferences.preferences_pb` — после первой записи в соответствующий DataStore.
+Files are created on demand. The database appears after access and `*_preferences.preferences_pb` after the first write. `CryptoManager` protects JWTs and PIN hashes with AES/GCM and Keystore.
 
-Секреты (JWT, хэш PIN) зашифрованы `CryptoManager` (AES/GCM + KeyStore) — в открытом виде
-из дампа их не достать, это ожидаемо.
+### Synchronization and WorkManager
 
-### Синхронизация и WorkManager
-
-Самый быстрый способ увидеть очередь работ — встроенная диагностика WorkManager:
+Inspect work with built-in diagnostics.
 
 ```bash
 adb logcat -c
@@ -515,110 +454,98 @@ adb shell am broadcast -a "androidx.work.diagnostics.REQUEST_DIAGNOSTICS" -p $PK
 adb logcat -d -s WM-DiagnosticsWrkr
 ```
 
-Выведет таблицу с `Job Id`, `State` и `Unique Name` — у нас это `SyncPeriodicWork`,
-`SyncOneTimeWork`, `InactivityNotificationWork`.
-
-Принудительно запустить работу по её `Job Id` (например `10`):
+Check `Job Id`, `State` and `Unique Name` for `SyncPeriodicWork`, `SyncOneTimeWork` and `InactivityNotificationWork`. Use the current job ID, for example 10. The `-n androidx.work.systemjobscheduler` namespace is required. IDs change on reinstall.
 
 ```bash
 adb shell cmd jobscheduler run -f -n androidx.work.systemjobscheduler $PKG 10
 adb logcat -d -s WM-WorkerWrapper SyncWorker
 ```
 
-> ⚠️ `-n androidx.work.systemjobscheduler` обязателен: WorkManager регистрирует джобы в своём
-> namespace, и без флага команда ответит `Could not find job N`. `Job Id` меняется при
-> переустановке — сверяйтесь с диагностикой.
-
-Проверить поведение в Doze:
+Test Doze:
 
 ```bash
 adb shell dumpsys deviceidle force-idle
 adb shell dumpsys deviceidle unforce
 ```
 
-Проверить офлайн-путь (проект offline-first — это штатный сценарий):
+Test offline operation:
 
 ```bash
 adb shell svc wifi disable && adb shell svc data disable
 adb shell svc wifi enable  && adb shell svc data enable
 ```
 
-### Уведомления
+### Notifications
 
-Канал: `finance_manager_general` (создаётся лениво — при первом уведомлении).
+`finance_manager_general` is created on first use.
 
 ```bash
-adb shell pm grant $PKG android.permission.POST_NOTIFICATIONS      # API 33+, без диалога
+adb shell pm grant $PKG android.permission.POST_NOTIFICATIONS      # API 33+, No dialog
 adb shell dumpsys package $PKG | grep POST_NOTIFICATIONS           # granted=true?
 adb shell dumpsys notification --noredact | grep -A4 finance_manager_general
 ```
 
-Чтобы увидеть напоминание о неактивности, не дожидаясь таймера, — запустите
-`InactivityNotificationWork` через `cmd jobscheduler run` (см. выше).
+Run `InactivityNotificationWork` through `cmd jobscheduler run` to test the reminder without waiting.
 
-### UI: тема, язык, шрифт, скриншоты
+### UI: theme, language, font and screenshots
 
 ```bash
-adb shell cmd uimode night yes                                  # тёмная тема (night no — обратно)
-adb shell cmd locale set-app-locales $PKG --locales ru-RU        # язык приложения (API 33+)
+adb shell cmd uimode night yes                                  # Dark theme (night no to revert)
+adb shell cmd locale set-app-locales $PKG --locales ru-RU        # App language (API 33+)
 adb shell cmd locale get-app-locales $PKG
-adb shell cmd locale set-app-locales $PKG --locales ""           # сбросить на системный
-adb shell settings put system font_scale 1.3                     # масштаб шрифта (1.0 — обратно)
-adb exec-out screencap -p > screen.png                           # скриншот
-adb shell screenrecord /sdcard/demo.mp4                          # запись экрана (Ctrl+C — стоп)
+adb shell cmd locale set-app-locales $PKG --locales ""           # Reset to system language
+adb shell settings put system font_scale 1.3                     # Font scale (1.0 to revert)
+adb exec-out screencap -p > screen.png                           # Screenshot
+adb shell screenrecord /sdcard/demo.mp4                          # Record screen (Ctrl+C to stop)
 adb pull /sdcard/demo.mp4
 ```
 
-📖 [docs/synchronization.md](synchronization.md), [docs/notifications.md](notifications.md)
+See [synchronization](synchronization.md) and [notifications](notifications.md).
 
 ---
 
-## База данных
+## Database
 
-БД — `finance_manager_db.db`; справочник категорий засевается кодом при её создании
-(`SeedDatabaseCallback`). Файл **всегда зашифрован SQLCipher** ([encryption.md](encryption.md)):
-обычный `sqlite3` его не откроет (`file is not a database`). Ключ без участия приложения достаётся
-только на уровне защиты «Без защиты ключа» (L0) — он лежит в наборе ключей открытым (`open_key`,
-base64); на L1/L2 он завёрнут ключом Keystore и с устройства не извлекается.
+`SeedDatabaseCallback` seeds categories when creating `finance_manager_db.db`. [SQLCipher](encryption.md) encrypts the database, so ordinary `sqlite3` reports `file is not a database`. Only L0 stores `open_key` in the keyset. L1 and L2 use non-exportable Keystore protection.
 
 ```bash
 PKG=soft.divan.financemanager.debug
-# На L0: ключ из набора ключей (base64 → hex)
+# L0 key from keyset (base64 → hex)
 adb exec-out run-as $PKG cat no_backup/security/keyset.preferences_pb | strings | grep -A1 open_key
 adb exec-out run-as $PKG cat databases/finance_manager_db.db     > fm.db
 adb exec-out run-as $PKG cat databases/finance_manager_db.db-wal > fm.db-wal
 sqlcipher fm.db "PRAGMA key = \"x'<64 hex>'\";" ".tables"   # account categories currency transactions …
 ```
 
-📖 [docs/bd.md](bd.md)
+See [schema](bd.md).
 
 ---
 
-## Где лежат отчёты
+## Report locations
 
-| Отчёт | Путь |
-|-------|------|
-| Покрытие (HTML) | `build/reports/kover/htmlFull/index.html` |
-| Покрытие (XML) | `build/reports/kover/reportFull.xml` |
-| Detekt | `build/reports/detekt/detekt.html` (+ `.xml`, `.sarif`, `.md`) |
-| Ktlint | `<модуль>/build/reports/ktlint/**` |
-| Android Lint | `<модуль>/build/reports/lint-results-debug.html` |
-| Юнит-тесты | `<модуль>/build/reports/tests/testDebugUnitTest/index.html` |
-| Размер приложения (Ruler) | `app/build/reports/ruler/debug/report.html` |
-| Время сборки | `app/build/reports/buildTimeTracker/build.csv` |
-| Профиль сборки (`--profile`) | `build/reports/profile/profile-<дата>.html` |
-| Проблемы configuration cache | `build/reports/configuration-cache/**/configuration-cache-report.html` |
-| Проблемы сборки (Gradle) | `build/reports/problems/problems-report.html` |
-| Правила, которых не хватило R8 | `app/build/outputs/mapping/release/missing_rules.txt` |
-| Карта навигации | `app/build/navgraph/`, `app/build/navgallery/`, закоммиченная копия — `docs/graphs/nav_graph/` |
-| Архитектура (Aalekh) | `build/reports/aalekh/index.html` (+ `aalekh-results.sarif`, `aalekh-metrics.csv`), закоммиченная копия — `docs/graphs/aalekh/` |
-| APK / AAB | `app/build/outputs/apk/`, `app/build/outputs/bundle/` |
+| Report | Path |
+|---|---|
+| Coverage (HTML) | `build/reports/kover/htmlFull/index.html` |
+| Coverage (XML) | `build/reports/kover/reportFull.xml` |
+| Detekt | `build/reports/detekt/detekt.html` plus XML, SARIF and Markdown |
+| Ktlint | `<module>/build/reports/ktlint/**` |
+| Android Lint | `<module>/build/reports/lint-results-debug.html` |
+| Unit tests | `<module>/build/reports/tests/testDebugUnitTest/index.html` |
+| App size (Ruler) | `app/build/reports/ruler/debug/report.html` |
+| Build time | `app/build/reports/buildTimeTracker/build.csv` |
+| Build profile (`--profile`) | `build/reports/profile/profile-<date>.html` |
+| Configuration cache issues | `build/reports/configuration-cache/**/configuration-cache-report.html` |
+| Build issues (Gradle) | `build/reports/problems/problems-report.html` |
+| Missing R8 rules | `app/build/outputs/mapping/release/missing_rules.txt` |
+| Navigation map | `app/build/navgraph/`, `app/build/navgallery/` and `docs/graphs/nav_graph/` |
+| Architecture (Aalekh) | `build/reports/aalekh/index.html`, `aalekh-results.sarif`, `aalekh-metrics.csv` and `docs/graphs/aalekh/` |
+| APK / AAB | `app/build/outputs/apk/` and `app/build/outputs/bundle/` |
 
 ---
 
-## Куда смотреть дальше
+## Further reading
 
-- [docs/README.md](README.md) — оглавление всей документации
-- [AGENTS.md](../AGENTS.md) — правила работы с кодовой базой
-- [Доска задач](https://github.com/users/IliaVoskoboinikov/projects/5) — задачи, баги, планы; процесс — [docs/task-tracking.md](task-tracking.md)
-- [docs/ci-cd.md](ci-cd.md) — что и как проверяет CI, какие есть секреты
+- [Documentation index](README.md)
+- [Project rules](../AGENTS.md)
+- [Task board](https://github.com/users/IliaVoskoboinikov/projects/5) and [workflow](task-tracking.md)
+- [CI/CD checks and secrets](ci-cd.md)

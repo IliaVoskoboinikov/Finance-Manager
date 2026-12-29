@@ -23,7 +23,7 @@
   <a href="README.md">English</a> · <b>Русский</b>
 </p>
 
-[Preview APK v.0.2.0](https://github.com/IliaVoskoboinikov/Finance-Manager/releases/tag/v.0.2.0) · [Сборка](#как-запустить) · [Галерея](https://iliavoskoboinikov.github.io/Finance-Manager/) · [Архитектура](#архитектура) · [Студентам · технические статьи](docs/learn.ru.md) · [Первая задача](docs/first-issues.md) · [Обсуждения](https://github.com/IliaVoskoboinikov/Finance-Manager/discussions)
+[Preview APK v.0.2.0](https://github.com/IliaVoskoboinikov/Finance-Manager/releases/tag/v.0.2.0) · [Сборка](#как-запустить) · [Галерея](https://iliavoskoboinikov.github.io/Finance-Manager/) · [Архитектура](#архитектура) · [Студентам · технические статьи](docs/learn.ru.md) · [Первая задача](docs/first-issues.ru.md) · [Обсуждения](https://github.com/IliaVoskoboinikov/Finance-Manager/discussions)
 
 > **Используй только тестовые данные.** В v.0.2.0 после завершения процесса блокировка PIN может не сработать. Обновление может удалить записи. Вход через Яндекс ID недоступен.
 
@@ -71,23 +71,23 @@
 
 - **Offline-first синхронизация.** Room — единственный источник правды, UI наблюдает его через
   `Flow`, сеть нужна только фоновому синку (WorkManager): раздельные `localId` / `serverId`, мягкое
-  удаление, порядок категории → счета → операции, last-write-wins. → [docs/synchronization.md](docs/synchronization.md)
+  удаление, порядок категории → счета → операции, last-write-wins. → [docs/synchronization.md](docs/synchronization.ru.md)
 - **Карта навигации из аннотаций.** Экраны Navigation 3 разнесены по фича-модулям; аннотации
   `@NavDestination` / `@NavEdge` при сборке превращаются в граф, и CI падает, если граф разошёлся с
-  закоммиченным бейзлайном. → [docs/nav-graph.md](docs/nav-graph.md)
-- **Архитектура как падающая сборка.** [Aalekh](docs/aalekh.md) проверяет слои, изоляцию фич,
-  reachability и циклы графа модулей; [Konsist](konsist/README.md) — где лежит код (use case,
+  закоммиченным бейзлайном. → [docs/nav-graph.md](docs/nav-graph.ru.md)
+- **Архитектура как падающая сборка.** [Aalekh](docs/aalekh.ru.md) проверяет слои, изоляцию фич,
+  reachability и циклы графа модулей; [Konsist](konsist/README.ru.md) — где лежит код (use case,
   entity, DTO, ViewModel); `assertModuleGraph` запрещает рёбра `:impl → :impl`.
-- **Свои lint-правила.** Модуль [`:lint`](lint/README.md) добавляет проектные проверки Android Lint,
+- **Свои lint-правила.** Модуль [`:lint`](lint/README.ru.md) добавляет проектные проверки Android Lint,
   например запрет `java.util.Date` / `Calendar` в пользу `java.time`.
 - **Convention plugins.** Каждый модуль настраивается плагином `soft.divan.*` из
-  [`build-logic`](build-logic/README.md); сами плагины покрыты тестами на Gradle TestKit.
+  [`build-logic`](build-logic/README.ru.md); сами плагины покрыты тестами на Gradle TestKit.
 - **Гейт покрытия.** Kover роняет CI, если покрытие строк тестируемого кода (без UI и
   сгенерированного) опускается ниже 70%; ориентир — 90%, без кода ради цифры.
-  → [docs/testing.md](docs/testing.md)
+  → [docs/testing.md](docs/testing.ru.md)
 - **Ошибки как значения.** Доменный слой не бросает исключений через границы: репозитории и use
-  case возвращают `DomainResult` с sealed `DomainError`. → [docs/domain-result.md](docs/domain-result.md)
-- **Своя криптография.** [`CryptoManager`](core/security/README.md) (AES/GCM + Android KeyStore)
+  case возвращают `DomainResult` с sealed `DomainError`. → [docs/domain-result.md](docs/domain-result.ru.md)
+- **Своя криптография.** [`CryptoManager`](core/security/README.ru.md) (AES/GCM + Android KeyStore)
   шифрует JWT; PIN перед шифрованием хешируется PBKDF2 с солью.
 
 ## Архитектура
@@ -126,11 +126,11 @@ flowchart TB
     app --> sync
 ```
 
-- [Архитектура](docs/architecture.md) и [модуляризация](docs/modularization.md) — слои, потоки
-  данных, правила модулей; [все модули](docs/modules.md) со ссылками на их README.
+- [Архитектура](docs/architecture.ru.md) и [модуляризация](docs/modularization.ru.md) — слои, потоки
+  данных, правила модулей; [все модули](docs/modules.ru.md) со ссылками на их README.
 - [Полный граф модулей](docs/graphs/modules_prodget/all_modules.png) (картинка) и интерактивный
   [отчёт архитектуры](https://iliavoskoboinikov.github.io/Finance-Manager/architecture/).
-- [Устройство Navigation 3](docs/navigation3.md) и
+- [Устройство Navigation 3](docs/navigation3.ru.md) и
   [карта навигации](https://iliavoskoboinikov.github.io/Finance-Manager/nav-graph/nav-graph.html).
 
 ## Технологии
@@ -153,7 +153,7 @@ flowchart TB
 
 ## Как запустить
 
-Для [демо без сети](app/README.MD#offline-demo) подключи устройство Android 8+ и выполни в чистом клоне `./gradlew -PofflineDemo=true :app:installDebug`. В **Finance Manager Демо** нажми **Открыть демо**. Для сброса выбери **Настройки → Профиль → Сбросить демо** и открой приложение заново.
+Для [демо без сети](app/README.ru.md#демо-без-сети) подключи устройство Android 8+ и выполни в чистом клоне `./gradlew -PofflineDemo=true :app:installDebug`. В **Finance Manager Демо** нажми **Открыть демо**. Для сброса выбери **Настройки → Профиль → Сбросить демо** и открой приложение заново.
 
 Нужны **JDK 21** и свежая стабильная Android Studio (или Android SDK с `ANDROID_HOME`).
 
@@ -172,28 +172,28 @@ cd Finance-Manager
 | `app/google-services.json` | Crashlytics и пуш-уведомления; без него сборка пишет предупреждение |
 | `YANDEX_CLIENT_ID` | вход через Яндекс ID |
 
-Остальные команды — покрытие, отчёты, графы, рецепты ADB: [docs/commands.md](docs/commands.md).
+Остальные команды — покрытие, отчёты, графы, рецепты ADB: [docs/commands.md](docs/commands.ru.md).
 
 ## Гейты качества
 
 Каждый PR проходит отдельными джобами CI: сборку, юнит-тесты, покрытие Kover ≥ 70%, Android Lint,
 Detekt, ktlint, проверку архитектуры Aalekh, проверку графа модулей, проверку графа навигации,
 `dependency-guard` (бейзлайн релизного classpath) и поиск секретов. Правка только Markdown
-пропускает джобы кода. Подробно — [docs/ci-cd.md](docs/ci-cd.md).
+пропускает джобы кода. Подробно — [docs/ci-cd.md](docs/ci-cd.ru.md).
 
 ## Документация
 
-**[Разработка с ChatGPT и Codex](docs/chatgpt.ru.md)** · [English](docs/chatgpt.md)
+**[Разработка с ChatGPT и Codex](docs/chatgpt.ru.md)** · [English](docs/chatgpt.ru.md)
 — как настроить окружение, взять задачу FM, проверить изменения и разобрать PR.
 
-Проектные документы — в [`docs/`](docs/README.md), на русском. Начать стоит с
-[архитектуры](docs/architecture.md), [синхронизации](docs/synchronization.md) и [CI/CD](docs/ci-cd.md).
+Проектные документы на двух языках — в [`docs/`](docs/README.ru.md). Начать стоит с
+[архитектуры](docs/architecture.ru.md), [синхронизации](docs/synchronization.ru.md) и [CI/CD](docs/ci-cd.ru.md).
 
 ## Задачи и планы
 
 Задачи, баги и идеи ведутся на [доске задач](https://github.com/users/IliaVoskoboinikov/projects/5).
 Путь к первому релизу — [milestone «v1.0 — Google Play»](https://github.com/IliaVoskoboinikov/Finance-Manager/milestone/1),
-порядок работ записан в его описании. Как устроен процесс — [docs/task-tracking.md](docs/task-tracking.md).
+порядок работ записан в его описании. Как устроен процесс — [docs/task-tracking.md](docs/task-tracking.ru.md).
 
 Продуктовые планы после релиза: [экспорт](https://github.com/IliaVoskoboinikov/Finance-Manager/issues/114)
 и [импорт](https://github.com/IliaVoskoboinikov/Finance-Manager/issues/115) данных,
@@ -206,8 +206,8 @@ Detekt, ktlint, проверку архитектуры Aalekh, проверку
 
 Вопросы и идеи — в [Discussions](https://github.com/IliaVoskoboinikov/Finance-Manager/discussions);
 баги — в [issues](https://github.com/IliaVoskoboinikov/Finance-Manager/issues/new/choose); уязвимости —
-только приватно, см. [SECURITY.md](SECURITY.md). Как собрать, проверить и прислать изменение —
-[CONTRIBUTING.md](CONTRIBUTING.md).
+только приватно, см. [SECURITY.md](SECURITY.ru.md). Как собрать, проверить и прислать изменение —
+[CONTRIBUTING.md](CONTRIBUTING.ru.md).
 
 ## Лицензия
 

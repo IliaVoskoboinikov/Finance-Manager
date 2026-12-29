@@ -1,5 +1,7 @@
 # Dependency Injection
 
+**English** · [Русский](di.ru.md)
+
 ## Hilt Rules
 *   Use Dagger Hilt for all dependency injection.
 *   Annotate Application with `@HiltAndroidApp`.

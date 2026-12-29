@@ -1,13 +1,12 @@
 # `:feature:sounds:impl`
 
+**English** · [Русский](README.ru.md)
+
 ## Responsibility
 
-Обеспечение звуковой обратной связи в приложении.
+Provides sound feedback.
 
-`SoundsPoolHolder` играет звуки как sonification (`USAGE_ASSISTANCE_SONIFICATION` →
-`STREAM_SYSTEM`): они глушатся беззвучным и вибро-режимом и не зависят от громкости медиа.
-Запрос на звук, который `SoundPool` ещё загружает, откладывается и выполняется после загрузки,
-поэтому первый звук после старта не теряется.
+`SoundsPoolHolder` plays sonification sounds (`USAGE_ASSISTANCE_SONIFICATION` → `STREAM_SYSTEM`). Silent and vibrate modes mute them. Media volume has no effect. If `SoundPool` is still loading a sound, playback waits until loading finishes so the first sound after startup is preserved.
 
 ## Module dependency graph
 

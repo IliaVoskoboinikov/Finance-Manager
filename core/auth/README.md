@@ -1,5 +1,7 @@
 # core:auth
 
+**English** · [Русский](README.ru.md)
+
 ## Purpose
 The `core:auth` module handles authentication and session management for the application. It includes:
 - Token management (storage and retrieval)

@@ -1,59 +1,63 @@
 # Navigation
 
-Проект использует **Navigation 3** (`androidx.navigation3`). Подробности и схемы —
-[`docs/navigation3.md`](../navigation3.md).
+**English** · [Русский](navigation.ru.md)
 
-## Ключи вместо маршрутов
-*   Каждый экран адресуется `NavKey`, а не строкой. Ключи объявляются в `:api` модуле фичи,
-    обязаны быть `@Serializable` (по ним восстанавливается back stack после смерти процесса).
-*   Аргументы экрана — поля ключа (`data class TransactionKey(val isIncome: Boolean, ...)`).
-    Никакой ручной конкатенации маршрутов и `navArgument`.
+The project uses **Navigation 3** (`androidx.navigation3`). See [details and diagrams](../navigation3.md).
 
-## Границы фичи
-*   Фича реализует `FeatureApi.registerEntries(scope, navigator, modifier)` и регистрирует
-    в `entryProvider` **только свои** экраны: один ключ можно зарегистрировать лишь однажды.
-*   Переход к соседней фиче — `navigator.goTo(ЕёKey)`, возврат — адресный
-    `navigator.back(from = свойKey)` (ключ берётся из `entry<XKey> { key -> … }`). Обе операции
-    идемпотентны: `goTo` ключа, который уже есть в стеке, возвращает к нему (на вершине — ничего
-    не делает), а не кладёт дубль; `back(from)` ничего не делает,
-    если экран уже закрыт, — так двойной тап не открывает экран дважды и не закрывает лишний.
-    Безадресного `back()` у `Navigator` нет: он есть только у хоста, для системного «назад».
-    `NavBackStack`/`NavDisplay` фиче недоступны — ими владеет хост.
-*   Новая фича попадает в граф через `@Binds @IntoSet` в `app/di/FeatureNavigationModule.kt`.
+## Keys and routes
 
-## Хост
-*   `app` владеет двумя back stack: корневым (`RootNavDisplay`: старт → авторизация →
-    главный экран) и стеками вкладок (`TopLevelBackStack`, отдельный стек на вкладку).
-*   Стеки создаются через `rememberNavBackStack`, поэтому переживают смерть процесса.
-*   `NavDisplay` всегда получает декораторы `rememberSaveableStateHolderNavEntryDecorator()`
-    и `rememberViewModelStoreNavEntryDecorator()`.
-*   Экран хоста, который временно **заменяет** граф (замок), не должен терять его: граф
-    оборачивается в `SaveableStateProvider` холдера (`LocalDataHost`). Nav3 чистит ViewModel
-    только у ключа, ушедшего из стека, — уход всего `NavDisplay` их не трогает, поэтому у графа
-    своё хранилище (`MainGraphViewModel`), и сброс сессии (стирание данных) чистит и состояние
-    холдера, и это хранилище. Сигнал сброса — поколение данных из слоя данных
-    (`ObserveLocalDataGenerationUseCase`), а не событие экрана замка: событие теряется, если
-    экран уходит из композиции раньше, и не приходит при стирании в обход замка (фоновый выход).
+- Address each screen with a `NavKey` declared in the feature's `:api` module.
+  Keys must be `@Serializable` so the back stack can survive process death.
+- Pass arguments as key fields (`data class TransactionKey(val isIncome: Boolean, ...)`).
+  Avoid string routes, manual concatenation and `navArgument`.
 
-## ViewModel и аргументы
-*   `SavedStateHandle` не содержит аргументов навигации. Если ViewModel нужен аргумент —
-    `@HiltViewModel(assistedFactory = ...)` + `@Assisted` и вызов
-    `hiltViewModel<VM, VM.Factory> { it.create(...) }` из экрана.
+## Feature boundaries
 
-## Разметка графа (`compose-nav-graph`)
-Граф экранов собирается из аннотаций на этапе сборки — подробности в
-[`docs/nav-graph.md`](../nav-graph.md). Новый экран или переход обязан быть размечен:
+- Implement `FeatureApi.registerEntries(scope, navigator, modifier)` and register only the
+  feature's own screens in `entryProvider`. Register each key once.
+- Use `navigator.goTo(OtherKey)` to navigate to another feature and `navigator.back(from = ownKey)`
+  to return. Get the key from `entry<XKey> { key -> … }`. Both operations are idempotent.
+  If the target key is already on the stack, `goTo` returns to it without adding a duplicate.
+  If it is on top, nothing happens. `back(from)` does nothing once the screen is closed.
+  A double tap therefore cannot open a screen twice or close another screen.
+  Only the host handles system back with `back()`. Features cannot access `NavBackStack` or `NavDisplay`.
+- Add a new feature to the graph via `@Binds @IntoSet` in `app/di/FeatureNavigationModule.kt`.
 
-*   `@NavDestination(route = ЕгоKey::class)` — на `@Composable`-функции экрана в `:impl`
-    (не на ключе в `:api`: рёбрам нужны оба ключа, а лишние зависимости `:api → :api`
-    сломают `assertModuleGraph`).
-*   `@NavEdge(to = ЧужойKey::class, label = "…")` — по одной на каждый `goTo` из экрана,
-    аннотация повторяемая. Для переходов, которыми владеет хост (`RootNavDisplay`),
-    `from` указывается явно.
-*   `@NavPreview(route = ЕгоKey::class, primary = true)` — рядом с `@Preview`, чтобы у узла
-    была отрисованная миниатюра. Превью обязано быть **DI-free**: рисуй `XContent(mock)`, а не
-    `XScreen()` (та тянет `hiltViewModel()` и падает в headless-рендере). Разбор нюансов
-    (Lottie, YCharts, `android.hardware.*`) — [`docs/nav-graph.md`](../nav-graph.md).
-*   После изменения графа — `./gradlew navDump` и коммит обновлённых `*/nav/*.nav`;
-    `./gradlew navCheck` проверяет, что разметка не разошлась с кодом (в CI — джоба `nav-graph`,
-    расхождение валит прогон).
+## Host
+
+- `app` owns the root back stack (`RootNavDisplay`, startup → sign-in → main screen)
+  and the tab stacks (`TopLevelBackStack`, one stack per tab).
+- Create stacks with `rememberNavBackStack` to survive process death.
+- Always pass `rememberSaveableStateHolderNavEntryDecorator()` and
+  `rememberViewModelStoreNavEntryDecorator()` to `NavDisplay`.
+- When the lock screen temporarily replaces the graph, preserve its state.
+  `LocalDataHost` wraps the graph in the holder's `SaveableStateProvider`.
+  Navigation 3 clears a ViewModel when its key leaves the stack. Removing the entire
+  `NavDisplay` leaves those ViewModels alive. The graph therefore uses its own store
+  (`MainGraphViewModel`). A session reset wipes both the holder state and the store.
+  Observe the data generation via `ObserveLocalDataGenerationUseCase` for the reset signal.
+  A lock-screen event can be lost when the screen leaves composition early or when a
+  background sign-out wipes data without showing the lock.
+
+## ViewModel arguments
+
+`SavedStateHandle` does not contain navigation arguments. For a ViewModel that needs arguments,
+use `@HiltViewModel(assistedFactory = ...)` and `@Assisted`. Call
+`hiltViewModel<VM, VM.Factory> { it.create(...) }` from the screen.
+
+## Graph annotations (`compose-nav-graph`)
+
+The build generates the graph from annotations. See [graph generation](../nav-graph.md).
+Annotate each new screen and transition.
+
+- Put `@NavDestination(route = ScreenKey::class)` on the screen's `@Composable` function in `:impl`.
+  Edges require both keys. Putting annotations on keys in `:api` would introduce
+  `:api → :api` dependencies that fail `assertModuleGraph`.
+- Repeat `@NavEdge(to = OtherKey::class, label = "…")` for every `goTo` from the screen.
+  Specify `from` explicitly for host-owned transitions (`RootNavDisplay`).
+- Put `@NavPreview(route = ScreenKey::class, primary = true)` alongside `@Preview` to render a thumbnail.
+  Keep previews free of DI. Render `XContent(mock)` because `XScreen()` uses `hiltViewModel()`
+  and fails in headless rendering. See [Lottie, YCharts and hardware APIs](../nav-graph.md)
+  for details about `android.hardware.*`.
+- After changing the graph, run `./gradlew navDump` and commit the updated `*/nav/*.nav` files.
+  `./gradlew navCheck` checks annotations against the code. A mismatch fails the `nav-graph` CI job.

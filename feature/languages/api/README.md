@@ -1,8 +1,10 @@
 # `:feature:languages:api`
 
+**English** · [Русский](README.ru.md)
+
 ## Responsibility
 
-Предоставление API для языковых настроек.
+Public API for language settings.
 
 ## Module dependency graph
 

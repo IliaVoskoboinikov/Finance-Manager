@@ -1,8 +1,10 @@
 # `:feature:analysis:api`
 
+**English** · [Русский](README.ru.md)
+
 ## Responsibility
 
-Предоставление API для аналитики приложения.
+Public API for app analytics.
 
 ## Module dependency graph
 

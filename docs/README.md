@@ -1,61 +1,59 @@
 # Finance Manager – Documentation
 
-Документация проекта **Finance Manager**: как устроены архитектура, модули, данные,
-навигация, безопасность и инфраструктура качества — и почему именно так. Задачи и планы
-здесь не ведутся: они на [доске задач](https://github.com/users/IliaVoskoboinikov/projects/5).
+**English** · [Русский](README.ru.md)
 
-[Студентам · инженерные решения Android](learn.ru.md) · [Learn (English)](learn.md) · [First issues](first-issues.md) · [Работа с Codex](ai-assisted-development.md)
+How architecture, modules, data, navigation, security and quality checks work in Finance Manager.
+See the [task board](https://github.com/users/IliaVoskoboinikov/projects/5) for tasks and plans.
 
-## Архитектура и модули
+[Learn Android engineering](learn.md) · [First issues](first-issues.md) · [Working with Codex](ai-assisted-development.md)
 
-- [Архитектура](./architecture.md) — слои приложения, потоки данных, ключевые паттерны.
-- [Модуляризация](./modularization.md) — структура модулей, зависимости, принципы разбиения.
-- [Модули проекта](./modules.md) — список всех модулей со ссылками на их README.
-- [Aalekh — архитектура графа модулей](./aalekh.md) — контроль слоёв, изоляции фич и reachability (`aalekhCheck`), метрики, отчёт и дифф в PR.
-- [DomainResult и обработка ошибок](./domain-result.md) — подход к доменным результатам и обработке ошибок.
+## Architecture and modules
 
-## Данные и синхронизация
+- [Architecture](./architecture.md) — layers, data flows and patterns.
+- [Modularization](./modularization.md) — structure, dependencies and design choices.
+- [Modules](./modules.md) — module list and READMEs.
+- [Aalekh](./aalekh.md) — layers, feature isolation, reachability (`aalekhCheck`), metrics, reports and PR diffs.
+- [DomainResult and errors](./domain-result.md) — domain results and error handling.
 
-- [Локальная база данных](./bd.md) — сущности, связи, версия схемы и миграции.
-- [Synchronization](./synchronization.md) — как устроена фоновая синхронизация данных.
-- [Очередь исходящих операций (outbox)](./outbox.md) — как локальное изменение доезжает до сервера.
-- [Идемпотентность](./idempotency.md) — ACK, дедупликация, ключ идемпотентности и read-back: почему ретраи не портят данные.
-- [Синк после коммита](./post-commit-sync.md) — отложенный запуск сетевых пушей до commit БД-транзакции.
-- [Статус счёта и архивация](./account-archive.md) — статусная модель счёта, удаление и архивация («призрачный» счёт).
-- [Уведомления](./notifications.md) — напоминание о неактивности, приём пушей, модель адресации и устройство адресных пушей.
+## Data and synchronization
 
-## Навигация
+- [Local database](./bd.md) — entities, relationships, schema version and migrations.
+- [Synchronization](./synchronization.md) — background data sync.
+- [Outbox](./outbox.md) — how local changes reach the server.
+- [Idempotency](./idempotency.md) — ACKs, deduplication, keys and read-back on retries.
+- [Post-commit sync](./post-commit-sync.md) — deferring network writes until the database transaction commits.
+- [Account status and archiving](./account-archive.md) — status model, deletion and ghost accounts.
+- [Notifications](./notifications.md) — inactivity reminders, receiving and targeting push notifications.
 
-- [Навигация (Navigation 3)](./navigation3.md) — навигация на `androidx.navigation3`: ключи, сборка графа, back stack вкладок.
-- [Карта навигации](./nav-graph.md) — карта экранов из аннотаций (`compose-nav-graph`): как собирается, как размечать, `navDump` / `navCheck`.
+## Navigation
 
-## Безопасность и авторизация
+- [Navigation 3](./navigation3.md) — `androidx.navigation3` keys, graph assembly and tab stacks.
+- [Navigation graph](./nav-graph.md) — generating the screen map from annotations with `compose-nav-graph`, `navDump` and `navCheck`.
 
-- [Авторизация и сессия](./auth.md) — авторизация, управление JWT и состояниями сессии.
-- [Шифрование локальных данных](./encryption.md) — SQLCipher и envelope DEK/KEK: уровни защиты ключа, модель угроз, `DatabaseHolder`, состояния данных, PIN и биометрия, стирание и восстановление.
-- [Уязвимости зависимостей](./dependency-vulnerabilities.md) — откуда алерты Dependabot, где резолвится build-tooling, реестр security constraints и когда их удалять.
+## Security and authentication
 
-## Качество и CI
+- [Authentication and sessions](./auth.md) — JWT and session state.
+- [Local encryption](./encryption.md) — SQLCipher, DEK/KEK envelopes, key protection, threat model, `DatabaseHolder`, data states, PIN, biometrics, wiping and recovery.
+- [Dependency vulnerabilities](./dependency-vulnerabilities.md) — Dependabot alerts, build tooling and security constraints.
 
-- [Тестирование и покрытие](./testing.md) — уровни тестов, инструменты (MockK, Robolectric, TestKit), измерение покрытия через Kover, как запускать.
-- [CI/CD](./ci-cd.md) — workflow GitHub Actions, composite actions, секреты, релизный пайплайн, сайт на GitHub Pages.
-- [Полезные команды](./commands.md) — шпаргалка: сборка, тесты и покрытие, линтеры, графы модулей и навигации, ADB-рецепты, пути отчётов.
+## Quality and CI
 
-## Процесс
+- [Testing and coverage](./testing.md) — test levels, MockK, Robolectric, TestKit, Kover and commands.
+- [CI/CD](./ci-cd.md) — GitHub Actions, composite actions, secrets, release pipeline and GitHub Pages.
+- [Commands](./commands.md) — builds, tests, coverage, lint, graphs, ADB and report paths.
 
-- [Участие в проекте](../CONTRIBUTING.md), [кодекс поведения](../CODE_OF_CONDUCT.md), [сообщить об уязвимости](../SECURITY.md) — файлы сообщества (на английском, как и корневой [README](../README.md); русская версия — [README.ru.md](../README.ru.md)).
-- [Доска задач](./task-tracking.md) — как устроен трекинг задач: статусы, приоритеты, лейблы, ключи `FM-N` и ветки, автоматизации и настройка доски.
-- [Разработка с ChatGPT и Codex](./chatgpt.ru.md) · [English](./chatgpt.md) — от первого запроса до разбора PR, с примерами и проверками.
-- [Работа с Codex](./agents/codex.md) — чистый клон, сценарии FM, ограничения и таблица переноса.
-- [Инструкции проекта](../AGENTS.md) — карта модулей, выбор правил и тестов. [Роли Codex](./agents/subagents.md) — CI, архитектура, безопасность и CodeRabbit.
+## Process
 
-## Как писать документ
+- [Contributing](../CONTRIBUTING.md), [code of conduct](../CODE_OF_CONDUCT.md), [reporting vulnerabilities](../SECURITY.md) and [README](../README.md).
+- [Task board](./task-tracking.md) — statuses, priorities, labels, `FM-N` keys, branches, automation and setup.
+- [Developing with ChatGPT and Codex](./chatgpt.md) — examples and checks from the first prompt to PR review.
+- [Codex setup](./agents/codex.md) — fresh clone, FM workflows, restrictions and migration.
+- [Project instructions](../AGENTS.md) — module map, rules and tests. [Codex roles](./agents/subagents.md) — CI, architecture, security and CodeRabbit.
 
-- Порядок разделов: заголовок → 2–3 строки о том, что описано и для кого → схема →
-  содержательные разделы → «Решения и почему» → «Ограничения» → «Связанные задачи» →
-  «Ключевые файлы». Раздел, которому нечего сказать, не пишется.
-- Оглавление руками не пишется — GitHub строит его сам.
-- Документ описывает, как устроено и почему. Задачи и чек-листы открытой работы — на доске;
-  документ ссылается на карточку: `[FM-42](https://github.com/IliaVoskoboinikov/Finance-Manager/issues/42)`.
-  Короткая запись `#42` в файлах репозитория ссылкой не становится.
-- Новый документ добавляется в этот каталог в подходящий раздел.
+## Writing a document
+
+- Start with a title and two or three lines about scope and audience. Add a diagram and core sections, then decisions and rationale, limitations, related issues and key files. Omit empty sections.
+- GitHub generates the table of contents.
+- Explain how and why the system works. Keep tasks and checklists on the board. Link issues explicitly, e.g. `[FM-42](https://github.com/IliaVoskoboinikov/Finance-Manager/issues/42)`. A bare `#42` in repository files does not become a link.
+- Add new documents to the appropriate section here.
+- Write the main file in English and keep the Russian translation alongside it with the `.ru.md` suffix. Update both together. Add reciprocal links after the title or front matter. Keep the Russian issue template in `.github/translations/` to avoid a second form.

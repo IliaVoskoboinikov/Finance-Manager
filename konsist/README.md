@@ -1,46 +1,39 @@
 # :konsist
 
-Архитектурные тесты уровня **классов и файлов** — то, что нельзя выразить графом модулей.
+**English** · [Русский](README.ru.md)
 
-## Зачем отдельный модуль
+Architecture tests for classes and files beyond the module graph.
 
-В проекте уже есть две проверки архитектуры, но обе работают на уровне модулей:
+## Why a separate module?
 
-| Инструмент | Уровень | Что проверяет |
+| Tool | Level | Checks |
 |---|---|---|
-| `:app:assertModuleGraph` (`com.jraska.module.graph.assertion`) | граф модулей | высота графа, отсутствие запрещённых рёбер |
-| `soft.divan.check.conventions` (`CheckConventionsPlugin`) | модуль | какие convention-плагины применены, `core` не зависит от `feature`, `impl` не зависит от `impl` |
-| **`:konsist`** | класс / файл / пакет | где лежит класс, как он назван, чем аннотирован, что импортирует |
+| `:app:assertModuleGraph` (`com.jraska.module.graph.assertion`) | Module graph | Graph height and forbidden edges |
+| `soft.divan.check.conventions` (`CheckConventionsPlugin`) | Module | Convention plugins, no core → feature or impl → impl dependencies |
+| `:konsist` | Class, file, package | Location, name, annotations and imports |
 
-Модуль тестовый: продуктового кода не содержит и ни от кого не зависит — поэтому не
-появляется в графе `:app` и не влияет на размер APK. Konsist сам обходит исходники
-всех модулей, читая их с диска.
+Konsist reads source files directly. The test module has no production code or app dependencies and does not increase APK size.
 
-## Правила
+## Rules
 
-Тесты в [`ArchitectureKonsistTest.kt`](src/test/java/soft/divan/financemanager/konsist/ArchitectureKonsistTest.kt)
-кодифицируют архитектурные требования проекта (см. [`docs/agents`](../docs/agents)):
+[ArchitectureKonsistTest.kt](src/test/java/soft/divan/financemanager/konsist/ArchitectureKonsistTest.kt) enforces [project rules](../docs/agents).
 
-* UseCase — имя `*UseCase`, живёт в `..domain..`.
-* Репозитории — интерфейс в `..domain..`, реализация `*RepositoryImpl` в data-слое.
-* Room `@Entity` не выходит за `:core:database`, DTO — за `..dto..`-пакеты.
-* `java.util.Date` / `Calendar` запрещены (дублирует кастомный lint-чекер `OldDate`).
-* ViewModel — имя `*ViewModel` и аннотация `@HiltViewModel`.
-* Scope непустой — страховка от «зелёного» прогона, который ничего не проверил.
+- UseCases use `*UseCase` in `..domain..`.
+- Repository interfaces live in `..domain..`, implementations named `*RepositoryImpl` in data.
+- Room `@Entity` stays in `:core:database` and DTOs in `..dto..`.
+- `java.util.Date` and `Calendar` are forbidden, also checked by `OldDate`.
+- ViewModels use `*ViewModel` and `@HiltViewModel`.
+- Scopes must be nonempty so a passing test actually checks code.
 
-Требования, которые здесь **не** формализованы (сегодня в коде есть отступления,
-их нужно сначала разобрать):
+Two rules remain outside these tests pending review of existing exceptions.
 
-* инъекция `CoroutineDispatcher` вместо `Dispatchers.IO` / `Dispatchers.Default` —
-  7 мест, часть из них осознанные (провайдер в `AppModule`, значения по умолчанию
-  у `safeApiCall` / `safeDbCall`);
-* единое имя пакета презентационного слоя — сейчас соседствуют `presenter` и `precenter`.
+- Inject `CoroutineDispatcher` instead of `Dispatchers.IO` and `Dispatchers.Default`. Seven occurrences include deliberate choices such as `AppModule` and defaults for `safeApiCall` and `safeDbCall`.
+- Use one presentation package name. Both `presenter` and `precenter` exist.
 
-## Запуск
+## Running
 
 ```bash
 ./gradlew :konsist:test
 ```
 
-Правило, которое перестало выполняться, — это либо баг, либо осознанное изменение
-конвенции: во втором случае правится тест, а не подавляется падение.
+When a rule fails, fix the bug or update the test for an intentional convention change. Do not suppress the failure.

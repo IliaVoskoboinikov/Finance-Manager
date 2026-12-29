@@ -1,8 +1,10 @@
 # `:feature:sounds:api`
 
+**English** · [Русский](README.ru.md)
+
 ## Responsibility
 
-Предоставление API для звуковой обратной связи.
+Public API for sound feedback.
 
 ## Module dependency graph
 

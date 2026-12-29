@@ -1,32 +1,25 @@
-# Aalekh — контроль архитектуры графа модулей
+# Aalekh — module graph architecture checks
 
-[Aalekh](https://github.com/shivathapaa/Aalekh) — Gradle-плагин, который читает граф модулей
-прямо во время сборки, проверяет его против описанного в коде контракта архитектуры и **роняет
-сборку, когда структура «плывёт»**. Он даёт то, чего у проекта не было: машинно-проверяемые слои,
-изоляцию фич, reachability-правила, метрики связности и интерактивный HTML-отчёт.
+**English** · [Русский](aalekh.ru.md)
 
-> Закоммиченная копия отчёта — [`docs/graphs/aalekh/index.html`](graphs/aalekh/index.html),
-> диаграмма графа — [`docs/graphs/aalekh/graph.md`](graphs/aalekh/graph.md).
+[Aalekh](https://github.com/shivathapaa/Aalekh) reads the Gradle module graph during the build. It enforces the architecture contract, checks layers, feature isolation and reachability, and produces connectivity metrics and an interactive HTML report.
 
-## Зачем это, если уже есть проверки графа
+> See the [committed report](graphs/aalekh/index.html) and [module graph](graphs/aalekh/graph.md).
 
-В проекте несколько инструментов вокруг модулей, и они не пересекаются:
+## Why add another graph check?
 
-| Инструмент | Что делает | Чего НЕ делает |
-|-----------|-----------|----------------|
-| `CheckConventionsPlugin` (build-logic) | проверяет применение конвеншен-плагинов и грубые рёбра при каждом запуске | нет отчёта, нет метрик, нет диффа в PR |
-| `:app:assertModuleGraph` (jraska) | высота графа и запрещённые рёбра по регуляркам (`ModuleGraphConventionPlugin`) | нет слоёв, reachability, метрик и отчёта |
-| `buildHealth` (dependency-analysis) | неиспользуемые/неверно объявленные зависимости | не про слои и направление рёбер |
-| **Aalekh** | **слои, изоляция фич, reachability, циклы, метрики, отчёт, дифф в PR** | — |
+| Tool | Checks | Limits |
+|---|---|---|
+| `CheckConventionsPlugin` (build-logic) | Convention plugins and broad dependency rules on each run | No reports, metrics or PR diffs |
+| `:app:assertModuleGraph` (jraska) | Graph height and forbidden edges by regex (`ModuleGraphConventionPlugin`) | No layers, reachability, metrics or reports |
+| `buildHealth` (dependency-analysis) | Unused or incorrectly declared dependencies | No layer or direction checks |
+| Aalekh | Layers, feature isolation, reachability, cycles, metrics, report and PR diff | — |
 
-Aalekh добавляет к этим проверкам машинно-проверяемые слои, изоляцию фич и reachability — и делает
-это декларативно, с человекочитаемыми сообщениями об ошибках (`file:line` конкретной зависимости).
+Aalekh declares rules and reports the exact dependency location (`file:line`).
 
-## Модель слоёв
+## Layer model
 
-Слои повторяют Clean Architecture проекта. `canOnlyDependOn` перечисляет слои, «вниз» по которым
-модулю разрешено зависеть; рёбра **внутри** слоя разрешены всегда. Модуль попадает в **первый**
-подходящий по шаблону слой (порядок объявления важен).
+Layers follow Clean Architecture. `canOnlyDependOn` lists the layers a module can depend on. Dependencies within a layer are always allowed. The first matching pattern determines the layer.
 
 ```mermaid
 graph TD
@@ -49,110 +42,96 @@ graph TD
     U --> D
 ```
 
-| Слой | Модули | Может зависеть от |
-|------|--------|-------------------|
-| `foundation` | инфраструктурные core (common, security, auth, feature-api, workmanager, notifications, logging-error) | без ограничений |
-| `domain` | `:core:domain` (чистый Kotlin) | foundation |
+| Layer | Modules | Allowed dependencies |
+|---|---|---|
+| `foundation` | common, security, auth, feature-api, workmanager, notifications, logging-error | Unrestricted |
+| `domain` | `:core:domain` (pure Kotlin) | foundation |
 | `data` | `:core:data`, `:core:database`, `:core:network`, `:sync` | foundation, domain |
 | `ui` | `:core:uikit` | foundation, domain, data |
-| `feature` | `:feature:**` (`:api` контракты + `:impl` реализации) | foundation, domain, data, ui |
-| `app` | `:app` | всё выше |
-| `quality` | `:lint`, `:konsist` | (инструментальные, без продуктового кода) |
+| `feature` | `:feature:**` (`:api` contracts and `:impl` implementations) | foundation, domain, data, ui |
+| `app` | `:app` | All preceding layers |
+| `quality` | `:lint`, `:konsist` | Tooling only |
 
-`foundation` намеренно без `canOnlyDependOn` — иначе ловятся ложные срабатывания
-(например `:core:auth`, использующий `:core:network`). Важные инварианты для этого слоя закрыты
-точечными reachability-правилами (см. ниже).
+`foundation` omits `canOnlyDependOn` to avoid false positives such as `:core:auth` using `:core:network`. Specific reachability rules enforce the important invariants.
 
-## Что проверяется — 13 правил
+## Rules
 
-Все 13 сейчас **зелёные**. ERROR роняет сборку, WARNING только печатается.
+All 13 checks pass at the documented snapshot. ERROR fails the build and WARNING prints a diagnostic.
 
-| Правило | Severity | Смысл |
-|---------|----------|-------|
-| `no-cyclic-dependencies` | ERROR | граф — DAG; включён `preventRegression` (новый цикл роняет сборку) |
-| `layer-dependency` | ERROR | зависимости только по разрешённым слоям |
-| `no-feature-to-feature` | ERROR | `:feature:*:impl` не зависят друг от друга — только через чужие `:api` |
-| `forbidden-transitive-dependency` | ERROR | `domain ↛ app`, `common ↛ feature`, `uikit ↛ data` (и транзитивно) |
-| `unreachable-module` | ERROR | каждая `:feature:*:impl` достижима из `:app` |
-| `forbidden-dependency` | ERROR | фичи `↛ :app`; `:core:domain ↛` Android-модули (pure Kotlin) |
-| `metric-regression` | ERROR | quality gates: структурные метрики не ухудшаются vs baseline |
-| `max-graph-height` | WARNING | самая длинная цепочка ≤ 12 |
-| `max-transitive-dependencies` | WARNING | транзитивных зависимостей на модуль ≤ 50 |
-| `no-orphan-modules` | WARNING | нет «висящих» модулей (инструментальные и контейнеры исключены) |
-| `uncovered-module` | WARNING | каждый модуль отнесён к слою (`requireLayerForAllModules`) |
+| Rule | Severity | Meaning |
+|---|---|---|
+| `no-cyclic-dependencies` | ERROR | DAG, `preventRegression` blocks new cycles |
+| `layer-dependency` | ERROR | Only permitted layer dependencies |
+| `no-feature-to-feature` | ERROR | `:feature:*:impl` may depend on other features only through their APIs |
+| `forbidden-transitive-dependency` | ERROR | No domain → app, common → feature or uikit → data, including transitively |
+| `unreachable-module` | ERROR | Every `:feature:*:impl` is reachable from `:app` |
+| `forbidden-dependency` | ERROR | No feature → `:app` or `:core:domain` → Android modules |
+| `metric-regression` | ERROR | Structural metrics cannot regress relative to baseline |
+| `max-graph-height` | WARNING | Longest chain ≤ 12 |
+| `max-transitive-dependencies` | WARNING | At most 50 per module |
+| `no-orphan-modules` | WARNING | No disconnected modules except tooling and containers |
+| `uncovered-module` | WARNING | Every module belongs to a layer (`requireLayerForAllModules`) |
 
-Изоляция фич настроена через `featureIsolation { featurePattern = ":feature:*:impl" }`: под шаблон
-попадают только `:impl`, поэтому ребро `impl → чужой api` разрешено, а `impl → impl` — нет.
+`featureIsolation { featurePattern = ":feature:*:impl" }` matches implementations only. An implementation may use another feature's API.
 
-## Метрики графа (на момент интеграции)
+## Metrics at integration
 
-66 модулей, 154 production-зависимости, **чистый DAG (0% в циклах)**.
+66 modules, 154 production dependencies and no cycles.
 
-| Метрика | Значение | Смысл |
-|---------|---------:|-------|
-| CCD (Lakos coupling) | 289 | суммарная связность; смысл в динамике, не в абсолюте |
-| NCCD | 0.85 | ≈1 — «древовидно»; < 1 — независимее сбалансированного дерева |
-| Критический путь | 7 модулей | пол параллелизма сборки |
-| Влияние `:core:feature-api` | 50% проекта | самый влиятельный узел (контракт навигации) |
-| Влияние `:core:uikit` | 26% проекта | дизайн-система |
-| God-модулей | 1 | заморожено в baseline (это `:app`) |
+| Metric | Value | Meaning |
+|---|---|---|
+| CCD (Lakos coupling) | 289 | Total coupling. Track changes over time. |
+| NCCD | 0.85 | Around 1 indicates a tree. Below 1 indicates less coupling than a balanced tree. |
+| Critical path | 7 modules | Limit on build parallelism |
+| `:core:feature-api` impact | 50% | Most influential node, navigation contract |
+| `:core:uikit` impact | 26% | Design system |
+| God modules | 1 | `:app` in baseline |
 
-## Файлы, которые коммитим
+## Versioned files
 
-| Файл | Роль | Когда обновлять |
-|------|------|-----------------|
-| `config/aalekh/aalekh-baseline.json` | заморозка нарушений (падаем только на новых) + снимок метрик для quality gates | `./gradlew aalekhBaseline` после осознанного изменения набора нарушений |
-| `config/aalekh/aalekh-snapshot.json` | слепок архитектуры для `aalekhDiff` | `./gradlew aalekhSnapshot` при изменении структуры графа |
-| `.aalekh/modules.json` | назначение/владелец/слой ключевых модулей (то, что плагин не выводит сам) | вручную при появлении важного модуля |
-| `docs/graphs/aalekh/index.html` | закоммиченная копия интерактивного отчёта | `aalekhReport` → `cp` (см. [commands.md](./commands.md)) |
+| File | Role | Update |
+|---|---|---|
+| `config/aalekh/aalekh-baseline.json` | Existing violations and metric thresholds | `./gradlew aalekhBaseline` after deliberate changes to violations |
+| `config/aalekh/aalekh-snapshot.json` | Snapshot for `aalekhDiff` | `./gradlew aalekhSnapshot` after graph changes |
+| `.aalekh/modules.json` | Module purpose, owner and layer | Manually for significant new modules |
+| `docs/graphs/aalekh/index.html` | Interactive report | `aalekhReport` and `cp`, see [commands](./commands.md) |
+| `docs/graphs/aalekh/graph.md` and `graph.ru.md` | Mermaid diagram | `aalekhMermaid` then `python3 .github/scripts/update_aalekh_graph.py` |
 
-Оба слепка лежат в `config/aalekh/`, а не в корне (дефолт плагина): пути заданы
-`baselineFile` / `snapshotFile` в блоке `aalekh { }`. Свежий отчёт с master публикуется на
-[GitHub Pages](https://iliavoskoboinikov.github.io/Finance-Manager/architecture/) (`pages.yml`).
-| `docs/graphs/aalekh/graph.md` | диффабельная mermaid-диаграмма графа | `aalekhMermaid` → `cp` |
+`baselineFile` and `snapshotFile` in `aalekh { }` override the plugin's root paths with `config/aalekh/`. The latest master report appears on [GitHub Pages](https://iliavoskoboinikov.github.io/Finance-Manager/architecture/) via `pages.yml`.
 
 ## CI
 
-Джоба **`check-architecture`** в [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) — блокирующая:
+The blocking `check-architecture` job in [ci.yml](../.github/workflows/ci.yml) runs:
 
-1. `aalekhCheck` (висит на `check`) — падает на любом ERROR-нарушении; текущие заморожены в
-   baseline, поэтому падение только на **новых**;
-2. SARIF (`aalekh-results.sarif`) → GitHub Code Scanning — инлайн-аннотации в диффе PR;
-3. `aalekhReport` → HTML + CSV метрик в артефакты сборки;
-4. на PR: `aalekhDiff` → один «липкий» комментарий о том, что изменение сделало с архитектурой.
+1. `aalekhCheck` as part of `check`. New ERROR violations fail the job. Existing ones are recorded in the baseline.
+2. SARIF (`aalekh-results.sarif`) upload to GitHub Code Scanning for inline annotations.
+3. `aalekhReport` for HTML and CSV artifacts.
+4. `aalekhDiff` for a single updated PR comment describing architectural changes.
 
-Право `pull-requests: write` выдано только этой джобе (не всему workflow), а checkout идёт с
-`persist-credentials: false`, потому что код PR выполняется в той же джобе до шага с комментарием.
-Шаги с комментарием помечены `continue-on-error`: в PR из форков и от Dependabot токен read-only,
-и неудачная запись комментария не должна ронять блокирующую проверку.
+Only this job has `pull-requests: write`. Checkout uses `persist-credentials: false` because PR code runs before commenting. Comment steps use `continue-on-error` because forks and Dependabot have read-only tokens.
 
-`openBrowserAfterReport` выключен глобально — в CI браузер не открывается, локально путь к отчёту
-печатается в лог (`open build/reports/aalekh/index.html`).
+`openBrowserAfterReport` is disabled. Local logs show the report path (`open build/reports/aalekh/index.html`).
 
-## Конфигурация и настройка
+## Configuration
 
-- Плагин применяется **settings-вариантом** в [`settings.gradle.kts`](../settings.gradle.kts)
-  (обязательно на Gradle 9.x: project-вариант промахивается мимо configuration cache).
-- Весь контракт архитектуры — в единственном блоке `aalekh { }` корневого
-  [`build.gradle.kts`](../build.gradle.kts): слои, `featureIsolation`, `teams`, `rules`,
-  `forbid { }`, `qualityGates`, а также `temporalCoupling`, `affected` и `mermaid`.
-- Версия плагина — в [`gradle/libs.versions.toml`](../gradle/libs.versions.toml) (`aalekh`),
-  дублируется литералом в `settings.gradle.kts` (каталог недоступен в блоке `plugins{}` settings).
+- Apply the settings variant in [settings.gradle.kts](../settings.gradle.kts). Gradle 9.x needs it because the project variant misses the configuration cache.
+- The root [build.gradle.kts](../build.gradle.kts) contains one `aalekh { }` block with layers, `featureIsolation`, `teams`, `rules`, `forbid { }`, `qualityGates`, `temporalCoupling`, `affected` and `mermaid`.
+- The [version catalog](../gradle/libs.versions.toml) defines `aalekh`. Repeat the version literal in `settings.gradle.kts` because its `plugins{}` block cannot access the catalog.
 
-## Ключевые файлы
+## Key files
 
-| Файл | Что в нём |
-|------|-----------|
-| [`settings.gradle.kts`](../settings.gradle.kts) | применение плагина (settings-вариант) |
-| [`build.gradle.kts`](../build.gradle.kts) | блок `aalekh { }` — слои, правила, метрики, quality gates |
-| [`.aalekh/modules.json`](../.aalekh/modules.json) | назначение/владелец/слой ключевых модулей |
-| [`config/aalekh/aalekh-baseline.json`](../config/aalekh/aalekh-baseline.json) | заморозка нарушений + снимок метрик |
-| [`config/aalekh/aalekh-snapshot.json`](../config/aalekh/aalekh-snapshot.json) | слепок архитектуры для диффов |
-| [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) | джоба `check-architecture` |
-| [`.github/workflows/pages.yml`](../.github/workflows/pages.yml) | публикация отчёта на GitHub Pages |
-| [`commands.md`](./commands.md) | все команды `aalekh*` |
+| File | Role |
+|---|---|
+| [settings.gradle.kts](../settings.gradle.kts) | Settings plugin |
+| [build.gradle.kts](../build.gradle.kts) | Architecture rules and metric gates |
+| [.aalekh/modules.json](../.aalekh/modules.json) | Module purpose, owner and layer |
+| [aalekh-baseline.json](../config/aalekh/aalekh-baseline.json) | Violations and metrics |
+| [aalekh-snapshot.json](../config/aalekh/aalekh-snapshot.json) | Diff snapshot |
+| [ci.yml](../.github/workflows/ci.yml) | `check-architecture` |
+| [pages.yml](../.github/workflows/pages.yml) | GitHub Pages |
+| [commands.md](./commands.md) | `aalekh*` commands |
 
-## Ссылки
+## References
 
-- Документация плагина: <https://github.com/shivathapaa/Aalekh> · [docs](https://github.com/shivathapaa/Aalekh/tree/main/docs) · [API reference](https://shivathapaa.github.io/Aalekh/api/)
-- Совместимость: Gradle 9.0+, Kotlin 2.3+, AGP 9.1+, JDK 11/17/21 (у нас Gradle 9.7.1 / Kotlin 2.4.0 / AGP 9.4.1).
+- [Plugin](https://github.com/shivathapaa/Aalekh) · [Documentation](https://github.com/shivathapaa/Aalekh/tree/main/docs) · [API](https://shivathapaa.github.io/Aalekh/api/)
+- Compatibility: Gradle 9.0+, Kotlin 2.3+, AGP 9.1+, JDK 11/17/21. Project versions are Gradle 9.7.1, Kotlin 2.4.0 and AGP 9.4.1.

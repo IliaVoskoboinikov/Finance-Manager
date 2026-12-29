@@ -1,22 +1,16 @@
 # `:core:workmanager`
 
+**English** · [Русский](README.ru.md)
+
 ## Responsibility
 
-Общая инфраструктура WorkManager для библиотечных модулей: `DelegatingWorker`,
-`HiltWorkerFactoryEntryPoint` и расширение `KClass<out CoroutineWorker>.delegatedData()`.
+Shared WorkManager infrastructure for libraries. It provides `DelegatingWorker`, `HiltWorkerFactoryEntryPoint` and `KClass<out CoroutineWorker>.delegatedData()`.
 
-`:app` не переопределяет инициализацию WorkManager (`Configuration.Provider` отсутствует),
-поэтому системная фабрика умеет создавать только воркеры с конструктором
-`(Context, WorkerParameters)` и не может собрать `@HiltWorker` с зависимостями.
-`DelegatingWorker` закрывает этот разрыв: в очередь ставится он, а имя настоящего воркера
-едет в `inputData` и разрешается через `HiltWorkerFactory`.
+`:app` uses default WorkManager initialization without `Configuration.Provider`. The system factory can instantiate only workers with `(Context, WorkerParameters)` and cannot supply dependencies to `@HiltWorker`. Enqueue `DelegatingWorker` with the target worker name in `inputData`. It resolves the target through `HiltWorkerFactory`.
 
-Модуль выделен из `:sync`, когда второй потребитель (`:core:notifications`) тоже
-захотел планировать `@HiltWorker`: зависимость `core:* → :sync` нарушила бы слоистость,
-поэтому общий примитив вынесен в `core`.
+The module was extracted from `:sync` when `:core:notifications` also needed to schedule `@HiltWorker`. Moving the shared infrastructure into core avoids a forbidden `core:* → :sync` dependency.
 
-Зависимости `androidx.work` и `hilt-work` объявлены как `api` — они часть публичного
-контракта модуля.
+`androidx.work` and `hilt-work` are `api` dependencies because they form part of the public contract.
 
 ## Module dependency graph
 

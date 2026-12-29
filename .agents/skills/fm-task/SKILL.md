@@ -3,6 +3,8 @@ name: fm-task
 description: Run a Finance-Manager board task end to end — read the card, interview the user, branch, plan, implement (bugs test-first), run the CI checks, loop the review and report with a commit message. Use when the user says "$fm-task FM-N", "/fm - N", "возьми FM-N и сделай", "выполни задачу FM-N" or gives a card link and asks to do the task.
 ---
 
+**English** · [Русский](SKILL.ru.md)
+
 # Run a board task
 
 One pipeline for a task from the board. Every step points at the rule that owns it; this
@@ -44,7 +46,7 @@ code until the user approves the plan. A local, obvious change goes straight to 
 
 Mirror the surrounding code and the area rules in `docs/agents/*.md`. A bug fix starts with
 a test that reproduces it (`docs/agents/testing.md`, «Bug fixes: test first»). New UI gets
-`@Preview` and nav annotations; a changed module gets its `README.md` updated; non-trivial
+`@Preview` and nav annotations; update both `README.md` and `README.ru.md` for changed modules; non-trivial
 design gets a doc in `docs/`.
 
 ## 6. Checks

@@ -1,8 +1,10 @@
 # `:feature:category:impl`
 
+**English** · [Русский](README.ru.md)
+
 ## Responsibility
 
-Отображение и обработка категорий доходов и расходов.
+Displays and manages income and expense categories.
 
 ## Module dependency graph
 

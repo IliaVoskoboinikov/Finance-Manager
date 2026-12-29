@@ -1,5 +1,7 @@
 # Architecture Guidelines
 
+**English** · [Русский](architecture.ru.md)
+
 ## Core Principles
 *   **Clean Architecture:** Maintain strict separation between Data, Domain, and Presentation layers.
 *   **MVVM:** Use ViewModel to manage UI state and handle business logic via UseCases.

@@ -1,22 +1,14 @@
-# DomainResult и обработка ошибок
+# DomainResult and error handling
 
-В этом документе описан паттерн **`DomainResult`** и подход к обработке ошибок
-в доменном слое (**core:domain**) проекта **Finance Manager**.
+**English** · [Русский](domain-result.ru.md)
 
-## Задача, которую решает DomainResult
+How Finance Manager uses `DomainResult` for error handling in `core:domain`.
 
-В доменном слое нам нужно:
+## Why use DomainResult?
 
-- единообразно представлять результат операций (успех / ошибка);
-- не протаскивать исключения (`Throwable`) напрямую в UI;
-- уметь детально различать типы ошибок (нет данных, нет сети, нет прав, неизвестная).
+The domain layer needs a consistent representation of success and failure. It keeps `Throwable` out of the UI and distinguishes missing data, network failures, permission errors and unknown errors.
 
-Обычный `Result<T>` из стандартной библиотеки не подходит полностью, потому что:
-
-- он завязан на `Throwable` как причину;
-- нам нужна своя, доменная иерархия ошибок (`DomainError`).
-
-Поэтому введён свой тип:
+Kotlin's `Result<T>` uses `Throwable` as its cause. Finance Manager defines its own `DomainError` hierarchy and result type.
 
 ```kotlin
 sealed interface DomainResult<out T> {
@@ -25,7 +17,7 @@ sealed interface DomainResult<out T> {
 }
 ```
 
-Где `DomainError` — отдельная иерархия:
+`DomainError` defines a separate hierarchy.
 
 ```kotlin
 sealed interface DomainError : AppError {
@@ -41,14 +33,12 @@ sealed interface DomainError : AppError {
 }
 ```
 
-Таким образом:
+- Success returns `DomainResult.Success<T>(data)`.
+- Failure returns `DomainResult.Failure(DomainError)`.
 
-- **успех** — `DomainResult.Success<T>(data)`;
-- **ошибка** — `DomainResult.Failure(DomainError)`.
+## Helper functions
 
-## Вспомогательные функции
-
-Для удобной работы с `DomainResult` используются расширения:
+Use extensions to work with `DomainResult`.
 
 ```kotlin
 inline fun <T, R> DomainResult<T>.fold(
@@ -70,14 +60,11 @@ inline fun <T> DomainResult<T>.onFailure(
 fun <T> DomainResult<T>.getOrNull(): T?
 ```
 
-Паттерны использования:
+Use `fold` to combine results in use cases. ViewModels use `onSuccess` and `onFailure` to update `UiState`.
 
-- в use case’ах — через `fold` и композицию нескольких `DomainResult`;
-- в ViewModel — через `onSuccess` / `onFailure` для обновления `UiState`.
+## Domain interfaces
 
-## В доменных интерфейсах
-
-Интерфейсы репозиториев и use case’ов в `core:domain` возвращают `DomainResult`:
+Repository and use case interfaces in `core:domain` return `DomainResult`.
 
 ```kotlin
 interface GetAccountsUseCase {
@@ -93,26 +80,18 @@ interface AccountRepository {
 }
 ```
 
-Для реактивных сценариев (`Flow`) мы используем `Flow<DomainResult<T>>`, что позволяет:
+`Flow<DomainResult<T>>` lets a stream emit new data on success and signal failures without throwing exceptions or terminating the stream.
 
-- обновлять данные (Success) без прерывания стрима;
-- сигнализировать об ошибке (Failure) в том же потоке, не бросая исключения наружу.
+## Combining results
 
-## Пример композиции результатов
-
-Интересный пример — `GetTransactionsByPeriodUseCaseImpl`, где нужно:
-
-- получить несколько наборов данных (аккаунты, категории, транзакции);
-- объединить их и учесть разные сценарии ошибок.
-
-Упрощённая структура:
+`GetTransactionsByPeriodUseCaseImpl` combines accounts, categories and transactions and handles failures from each source. The simplified structure is:
 
 ```kotlin
-// 1. Базовые данные: аккаунты + валюта + категории
+// 1. Base data: accounts, currency and categories
 private fun baseDataFlow():
         Flow<DomainResult<Triple<List<Account>, CurrencySymbol, List<Category>>>> = ...
 
-// 2. На основе baseDataFlow собираем транзакции за период
+// 2. Use baseDataFlow to collect transactions for the period
 override fun invoke(...): Flow<DomainResult<Triple<List<Transaction>, CurrencySymbol, List<Category>>>> =
     baseDataFlow().flatMapLatest { baseResult ->
         when (baseResult) {
@@ -122,12 +101,7 @@ override fun invoke(...): Flow<DomainResult<Triple<List<Transaction>, CurrencySy
     }
 ```
 
-При работе с несколькими `DomainResult` используется подход:
-
-- если хотя бы один из результатов — `Failure`, возвращаем первую ошибку;
-- если все `Success`, собираем итоговые данные.
-
-Псевдокод:
+Return the first failure if any result failed. Otherwise assemble the successful data.
 
 ```kotlin
 val results: Array<DomainResult<List<Transaction>>> = ...
@@ -143,9 +117,9 @@ val allTransactions = results
 return DomainResult.Success(Triple(allTransactions, currency, categories))
 ```
 
-## Использование в UI
+## Using results in the UI
 
-В ViewModel типичный паттерн:
+A ViewModel typically collects and maps the results.
 
 ```kotlin
 viewModelScope.launch {
@@ -163,29 +137,8 @@ viewModelScope.launch {
 }
 ```
 
-Где:
+`UiState.Success` holds display-ready data. `UiState.Error` stores an enum, an error code or a message resource (`@StringRes`). The UI handles Loading, Success, Error and Empty states and sees the messages and actions associated with failures.
 
-- `UiState.Success` хранит готовые для отображения данные;
-- `UiState.Error` хранит либо enum / код ошибки, либо `@StringRes` для текста сообщения.
+## Why avoid exceptions?
 
-Так UI:
-
-- знает про "свои" типы состояний (Loading / Success / Error / Empty);
-- не знает деталей сетевых/бизнес‑ошибок — только их проекцию на сообщения и сценарии поведения.
-
-## Почему так, а не Exceptions?
-
-- Исключения удобны как **механизм сигнализации**, но:
-    - плохо композиционируются, когда нужно собрать несколько источников данных;
-    - их легко "забыть" обработать, особенно внутри сложных flow‑пайплайнов.
-- `DomainResult`:
-    - явно заставляет обработать оба случая (`Success` и `Failure`);
-    - легко комбинируется и маппится;
-    - хорошо ложится на корутины и `Flow`.
-
-В итоге:
-
-- **Data layer** может использовать исключения и `Result` для внутренних задач.
-- **Domain layer** всегда возвращает **`DomainResult`**, приводя внешние ошибки к доменной модели.
-- **UI layer** работает с `UiState`, в котором ошибки уже отображаются в понятном для пользователя виде.
-
+Exceptions signal errors but are harder to combine across sources and easy to miss in complex Flow pipelines. `DomainResult` makes both outcomes explicit, supports composition and mapping, and works naturally with coroutines and `Flow`.

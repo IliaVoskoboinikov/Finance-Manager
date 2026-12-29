@@ -1,91 +1,74 @@
-# Навигация (Navigation 3)
+# Navigation 3
 
-Полное описание навигации **Finance Manager**: как устроена сама библиотека
-**Navigation 3** (`androidx.navigation3`), как на ней собран граф приложения и как с ним
-работать.
+**English** · [Русский](navigation3.ru.md)
 
-Документ состоит из трёх частей:
+How Finance Manager uses `androidx.navigation3`. Start with the library, then explore the app's graph and practice adding screens.
 
-1. [Часть I — как работает Navigation 3](#часть-i--как-работает-navigation-3) — библиотека
-   с нуля, для тех, кто с ней не работал.
-2. [Часть II — навигация Finance Manager](#часть-ii--навигация-finance-manager) — конкретная
-   архитектура проекта.
-3. [Часть III — практика](#часть-iii--практика) — как добавить экран, аргумент, фичу и что
-   ломается чаще всего.
+1. [How Navigation 3 works](#part-i--how-navigation-3-works)
+2. [Finance Manager navigation](#part-ii--finance-manager-navigation)
+3. [Practice](#part-iii--practice)
 
-> 🗺️ Визуальная карта всех экранов и переходов (с миниатюрами) собирается автоматически из
-> аннотаций — см. [`nav-graph.md`](./nav-graph.md). Готовая карта: ![граф](graphs/nav_graph/nav-graph.png)
-> и интерактивный [`graphs/nav_graph/nav-graph.html`](graphs/nav_graph/nav-graph.html).
+> The [navigation graph guide](./nav-graph.md) explains how annotations generate the [screen map](graphs/nav_graph/nav-graph.png) and [interactive map](graphs/nav_graph/nav-graph.html).
 
 ---
 
-## Часть I — как работает Navigation 3
+## Part I — How Navigation 3 works
 
-### 1. Главная идея: back stack — это ваш список
+### 1. The back stack is a list
 
-В Navigation 2 (`androidx.navigation:navigation-compose`) навигацией владела библиотека:
+Navigation 2 (`androidx.navigation:navigation-compose`) owned the navigation state.
 
 ```kotlin
-val navController = rememberNavController()      // состояние внутри библиотеки
+val navController = rememberNavController()      // Library-owned state
 NavHost(navController, startDestination = "expenses") {
     composable("transaction/{id}/{isIncome}") { entry -> ... }
 }
-navController.navigate("transaction/42/false")   // просим библиотеку сходить по строке
+navController.navigate("transaction/42/false")   // Navigate by string
 ```
 
-Что здесь неудобно:
+- String routes encoded arguments in URL-like paths. The caller parsed them with `navArgument`, `NavType` and `backStackEntry.arguments?.getBoolean(...)`.
+- `NavController` hid the back stack. Removing a specific screen or keeping separate tab stacks required `popUpTo`, `saveState` and `restoreState`.
+- The graph was a tree of `navigation(...)` blocks inside `NavHost`. Nesting had to match actual navigation.
 
-- **экран адресуется строкой**, аргументы кодируются в URL-подобном маршруте и вручную
-  парсятся (`navArgument`, `NavType`, `backStackEntry.arguments?.getBoolean(...)`);
-- **back stack спрятан** внутри `NavController`. Хочешь «удалить второй снизу экран» или
-  «две независимые стопки для вкладок» — сражаешься с `popUpTo`/`saveState`/`restoreState`;
-- **граф — дерево** (`navigation(...)` внутри `NavHost`), и вложенность обязана совпадать с
-  тем, как экраны реально открываются.
-
-Navigation 3 переворачивает модель. Back stack — это **обычный список**, которым владеет
-приложение:
+In Navigation 3 the app owns a list.
 
 ```kotlin
-val backStack = rememberNavBackStack(ExpensesKey)   // это MutableList<NavKey>
+val backStack = rememberNavBackStack(ExpensesKey)   // MutableList<NavKey>
 
-backStack.add(TransactionKey(id = "42"))            // «навигация вперёд»
-backStack.removeAt(backStack.lastIndex)             // «назад»
+backStack.add(TransactionKey(isIncome = false, transactionId = "42"))            // Forward
+backStack.removeAt(backStack.lastIndex)             // Back
 ```
 
-Никакого `NavController`. Навигация — это операции над списком, а `NavDisplay` просто рисует
-то, что в списке лежит сверху. Отсюда все различия: состояние читаемо, back stack можно
-менять как угодно (вставить экран в середину, склеить два стека, показать «список + деталь»),
-и всё это обычным Kotlin-кодом.
+Without `NavController`, navigation is ordinary Kotlin list manipulation. `NavDisplay` renders the top entry. The app can insert a screen, combine stacks or show a list and its detail together.
 
-### 2. Три кита
+### 2. Three building blocks
 
-#### `NavKey` — что показать
+#### `NavKey` — screen identity
 
-Ключ экрана. Обычный сериализуемый Kotlin-класс:
+Use a serializable Kotlin class or object.
 
 ```kotlin
 @Serializable
-data object CategoryKey : NavKey                                  // экран без аргументов
+data object CategoryKey : NavKey                                  // Screen without arguments
 
 @Serializable
-data class TransactionKey(                                        // экран с аргументами
+data class TransactionKey(                                        // Screen with arguments
     val isIncome: Boolean,
     val transactionId: String? = null
 ) : NavKey
 ```
 
-`NavKey` — это интерфейс-маркер (внутри пусто). Аргументы экрана — просто поля класса,
-их типы проверяет компилятор. Строк-маршрутов больше нет вообще.
+`NavKey` is a marker interface. Screen arguments are typed fields checked at compile time. No route strings are needed.
 
-#### `entryProvider` — как показать
+#### `entryProvider` — screen content
 
-Отображение «ключ → контент». Строится DSL-блоком:
+A DSL maps keys to content.
 
 ```kotlin
 val provider = entryProvider {
     entry<CategoryKey> { CategoriesScreen() }
 
-    entry<TransactionKey> { key ->                 // key типизирован: TransactionKey
+    entry<TransactionKey> { key ->                 // Typed key: TransactionKey
         TransactionScreen(
             isIncome = key.isIncome,
             transactionId = key.transactionId
@@ -94,15 +77,9 @@ val provider = entryProvider {
 }
 ```
 
-`entryProvider` возвращает функцию `(NavKey) -> NavEntry`. `NavEntry` — это ключ + контент +
-метаданные (например, кастомная анимация именно для этого экрана).
+`entryProvider` returns `(NavKey) -> NavEntry`. Each `NavEntry` combines the key, content and metadata such as an animation. Register each key exactly once. Duplicate `entry<X>` declarations fail. The registry is flat.
 
-Важное правило: **один ключ регистрируется ровно один раз**. Попытка добавить `entry<X>`
-дважды — ошибка. Дерева графов больше нет, есть плоская «таблица экранов».
-
-#### `NavDisplay` — где показать
-
-Композабл, который берёт список ключей и рисует верхний:
+#### `NavDisplay` — rendering
 
 ```kotlin
 NavDisplay(
@@ -116,164 +93,123 @@ NavDisplay(
 )
 ```
 
-Всё. Это полный аналог `NavHost` — но `NavDisplay` не хранит состояние, а только отображает
-переданный список, анимирует переходы между «прошлым верхом» и «новым верхом» и обрабатывает
-системный «назад» (включая предиктивный жест).
+`NavDisplay` renders the supplied list without owning it. It animates transitions between top entries and handles system back, including predictive back.
 
-### 3. Что происходит на каждом кадре
+### 3. What happens on each frame
 
 ```mermaid
 sequenceDiagram
-    participant UI as Экран
+    participant UI as Screen
     participant BS as backStack (List<NavKey>)
     participant ND as NavDisplay
     participant EP as entryProvider
 
     UI->>BS: add(TransactionKey(...))
-    Note over BS: snapshot-состояние изменилось
-    BS-->>ND: рекомпозиция
-    ND->>EP: entryProvider(верхний ключ)
+    Note over BS: snapshot state changed
+    BS-->>ND: recomposition
+    ND->>EP: entryProvider(top key)
     EP-->>ND: NavEntry(content = @Composable)
-    ND->>ND: анимация старый → новый
+    ND->>ND: animate old → new
     ND->>UI: NavEntry.Content()
 ```
 
-Обратно — то же самое: системный «назад» вызывает `onBack`, тот удаляет последний элемент
-списка, `NavDisplay` рекомпозируется и показывает предыдущий ключ.
+System back calls `onBack`, which drops the last element. `NavDisplay` recomposes and displays the previous key.
 
-### 4. Декораторы: откуда у экрана ViewModel и `rememberSaveable`
+### 4. Decorators for ViewModel and `rememberSaveable`
 
-В Navigation 2 у каждого экрана был `NavBackStackEntry`, который сам был
-`ViewModelStoreOwner` + `SavedStateRegistryOwner`. В Navigation 3 `NavEntry` — это просто
-данные, а «обвязку» добавляют **декораторы**:
+Navigation 2 used `NavBackStackEntry` as `ViewModelStoreOwner` and `SavedStateRegistryOwner`. In Navigation 3 decorators add these capabilities to `NavEntry`.
 
-| Декоратор | Что даёт |
-| --- | --- |
-| `rememberSaveableStateHolderNavEntryDecorator()` | `rememberSaveable` внутри экрана переживает уход экрана вглубь стека и смерть процесса |
-| `rememberViewModelStoreNavEntryDecorator()` | свой `ViewModelStore` + `SavedStateRegistry` на каждый `NavEntry`: `hiltViewModel()` и `viewModel()` работают как раньше, а VM очищается при уходе экрана из стека |
+| Decorator | Purpose |
+|---|---|
+| `rememberSaveableStateHolderNavEntryDecorator()` | Keeps `rememberSaveable` state while the screen is deeper in the stack and across process death. |
+| `rememberViewModelStoreNavEntryDecorator()` | Provides a `ViewModelStore` and `SavedStateRegistry` per entry. `hiltViewModel()` and `viewModel()` work as before. Removing the entry clears its ViewModel. |
 
-Декораторы передаются в `NavDisplay` списком и оборачивают контент каждого `NavEntry`
-(«декоратор» = `CompositionLocalProvider` вокруг экрана). Именно поэтому обычный
-`hiltViewModel()` внутри экранов продолжает работать без единого изменения — под капотом
-декоратор подставляет `LocalViewModelStoreOwner`, реализующий `HasDefaultViewModelProviderFactory`.
+`NavDisplay` wraps each entry in decorators using `CompositionLocalProvider`. The decorator supplies `LocalViewModelStoreOwner` implementing `HasDefaultViewModelProviderFactory`. `rememberViewModelStoreNavEntryDecorator` comes from `androidx.lifecycle:lifecycle-viewmodel-navigation3`.
 
-Артефакт `rememberViewModelStoreNavEntryDecorator` лежит в
-`androidx.lifecycle:lifecycle-viewmodel-navigation3` (отдельная зависимость).
+### 5. Saving and serialization
 
-### 5. Сохранение состояния и сериализация
+`rememberNavBackStack(...)` wraps a list in `rememberSaveable`. Use `@Serializable` keys so kotlinx.serialization can save type and fields. Restoration loads the class by name (`NavKeySerializer` → `Class.forName` → generated serializer).
 
-`rememberNavBackStack(...)` — это `rememberSaveable` поверх списка ключей. Чтобы список
-пережил смерть процесса, ключи должны быть **`@Serializable`** (kotlinx.serialization):
-библиотека сохраняет `тип + поля`, а при восстановлении поднимает класс по имени
-(`NavKeySerializer` → `Class.forName` → сгенерированный сериализатор).
+- A missing `@Serializable` fails at state saving rather than navigation. Check it in review and tests.
+- R8 needs keep rules for key classes. See `app/proguard-rules.pro`.
+- Use IDs and primitive fields. Exclude lambdas, `Context` and entire domain models.
 
-Практические следствия:
+### 6. Back and predictive back
 
-- забыл `@Serializable` на ключе — приложение упадёт при сохранении стека, а не при
-  навигации (то есть не сразу; это ловится ревью и тестом);
-- при включённом R8 классы ключей нужно оставить в живых keep-правилом (в проекте оно есть,
-  см. `app/proguard-rules.pro`);
-- ключ — это **данные**, а не ссылка на объект. Нельзя класть в него лямбду, `Context`,
-  доменную модель целиком. Кладут id и примитивы.
+`NavDisplay` calls `onBack` only when more than one entry remains. With one entry the system handles back and minimizes the app. Keep the stack nonempty. Predictive back on Android 14+ previews the previous screen through `predictivePopTransitionSpec`.
 
-### 6. «Назад» и предиктивный жест
+### 7. Scenes with multiple screens
 
-`NavDisplay` сам подписывается на системный back и вызывает `onBack`, **только если в стеке
-больше одного элемента**. Если элемент один — событие уходит системе и приложение
-сворачивается. Поэтому `onBack` не должен опустошать стек.
+`SceneStrategy` can group the top N keys into one scene, such as a tablet list and detail or a dialog over a screen. `SinglePaneSceneStrategy` is the default. Finance Manager uses single-pane layouts.
 
-Предиктивный back (Android 14+) работает из коробки: `NavDisplay` анимирует «подглядывание»
-на предыдущий экран через `predictivePopTransitionSpec`.
-
-### 7. Scene: несколько экранов одновременно
-
-`NavDisplay` умеет показывать не только верхний ключ. `SceneStrategy` может решить, что
-верхние N ключей — это одна «сцена» (например, список слева и деталь справа на планшете, или
-диалог поверх экрана). По умолчанию действует `SinglePaneSceneStrategy` — один экран на
-экране. В проекте адаптивные сцены не используются.
-
-### 8. Таблица соответствий
+### 8. Correspondence table
 
 | Navigation 2 | Navigation 3 |
-| --- | --- |
-| `NavController` | ваш `NavBackStack` (обычный `MutableList<NavKey>`) |
+|---|---|
+| `NavController` | App-owned `NavBackStack` (`MutableList<NavKey>`) |
 | `NavHost` | `NavDisplay` |
 | `composable("route/{id}")` | `entry<Key> { key -> }` |
-| строковый маршрут + `navArgument` | поля `data class`-ключа |
+| String route + `navArgument` | Fields on a `data class` key |
 | `navigate("route")` | `backStack.add(Key)` |
 | `popBackStack()` | `backStack.removeAt(lastIndex)` |
 | `popUpTo(0) { inclusive = true }` | `backStack.clear(); backStack.add(Key)` |
-| вложенные графы `navigation(...)` | плоский `entryProvider` + композиция стеков в коде |
-| `NavBackStackEntry` как VM-owner | `entryDecorators` |
-| `saveState`/`restoreState` для вкладок | несколько списков, по одному на вкладку |
-| deep links из коробки | руками: `Intent` → ключи → стек |
+| Nested graphs `navigation(...)` | Flat `entryProvider` and stack composition in code |
+| `NavBackStackEntry` as ViewModel owner | `entryDecorators` |
+| `saveState`/`restoreState` for tabs | A separate list per tab |
+| Built-in deep links | Manual `Intent` → keys → stack |
 
 ---
 
-## Часть II — навигация Finance Manager
+## Part II — Finance Manager navigation
 
-### 1. Общая картина
+### 1. Overview
 
 ```mermaid
 graph TB
-    MA["MainActivity<br/>setContent"] --> RND["RootNavDisplay<br/>корневой back stack"]
+    MA["MainActivity<br/>setContent"] --> RND["RootNavDisplay<br/>root back stack"]
     RND --> SPL["SplashKey"]
     RND --> AUTH["AuthKey"]
     RND --> MAIN["MainKey"]
-    MAIN --> MS["MainScreen<br/>нижняя навигация"]
-    MS --> TLB["TopLevelBackStack<br/>5 стеков вкладок"]
-    MS --> MND["MainNavDisplay<br/>граф всех фич"]
+    MAIN --> MS["MainScreen<br/>bottom navigation"]
+    MS --> TLB["TopLevelBackStack<br/>5 tab stacks"]
+    MS --> MND["MainNavDisplay<br/>all features"]
     TLB --> MND
-    FEAT["Set&lt;FeatureApi&gt;<br/>15 фич"] --> MND
+    FEAT["Set&lt;FeatureApi&gt;<br/>15 features"] --> MND
 ```
 
-Два независимых `NavDisplay`:
+Two `NavDisplay` instances operate independently. The root displays startup, authentication or the main shell. The main display renders content inside the shell with bottom navigation.
 
-- **корневой** — что показать вместо приложения: старт, авторизация или оболочку;
-- **основной** — что показать внутри оболочки с нижней навигацией.
+### 2. Feature contract
 
-### 2. Контракт фичи
-
-`:core:feature-api` — два интерфейса и одно расширение:
+`:core:feature-api` contains two interfaces and an extension.
 
 ```kotlin
 interface FeatureApi {
     fun registerEntries(
-        scope: EntryProviderScope<NavKey>,   // куда добавлять свои экраны
-        navigator: Navigator,                // как уходить на другие экраны
+        scope: EntryProviderScope<NavKey>,   // Register feature screens here
+        navigator: Navigator,                // Navigate to other screens
         modifier: Modifier = Modifier
     )
 }
 
 interface Navigator {
-    fun goTo(key: NavKey)        // открыть экран; ключ уже в стеке — вернуться к нему
-    fun back(from: NavKey)       // закрыть экран from; он уже не на вершине — ничего не делает
+    fun goTo(key: NavKey)        // Open or return to an existing key
+    fun back(from: NavKey)       // Close from only if it is on top
 }
 
 fun EntryProviderScope<NavKey>.register(featureApi: FeatureApi, navigator: Navigator, modifier: Modifier = Modifier)
 ```
 
-Почему `Navigator`, а не сам `NavBackStack`: у приложения **пять** стеков (по одному на
-вкладку), и «добавить экран» означает «добавить в стек текущей вкладки». Фича об этом знать
-не должна — она получает интерфейс, а реализует его хост (`TopLevelBackStack`).
+`Navigator` hides the five stacks from each feature. `TopLevelBackStack` implements it and adds screens to the selected tab.
 
-**Обе операции идемпотентны** — это защита от двойного тапа. Анимации переходов в
-`MainNavDisplay` выключены, поэтому экран сменяется за один кадр, и второй тап того же жеста
-попадает уже в новый экран:
+Both operations are idempotent. `MainNavDisplay` disables animations, so the second tap can reach a new screen within one frame.
 
-- двойной тап по строке списка вызвал бы `goTo` дважды и положил бы в стек два одинаковых
-  ключа. Navigation 3 требует уникальный `contentKey`: у таких записей были бы общие
-  `ViewModelStore` и сохранённое состояние, а «назад» пришлось бы жать дважды. Поэтому ключ,
-  который уже есть в стеке, `goTo` не дублирует, а возвращает к нему, закрывая экраны выше
-  (на вершине — ничего не делает). Это же исключает дубль при переходе по кругу A → B → A;
-- «назад» адресный: экран закрывает **себя** (`back(from = свойKey)`), а не «то, что сверху».
-  Второй тап по ✕ или `back` по событию `Saved` после уже закрытого экрана иначе закрыл бы
-  экран под ним. Безадресный `back()` остался только у хоста — для системного «назад».
+- `goTo` returns to an existing key and removes screens above it. At the top it does nothing. This prevents duplicate `contentKey` values sharing `ViewModelStore` and saved state, requiring two back presses. It also handles A → B → A.
+- `back(from = key)` closes only the calling screen. A second tap on ✕ or a late `Saved` event cannot close the screen underneath. The host alone handles system `back()`.
 
-Защита от повторной **записи** (двойной ✓) — не навигационная, она живёт во ViewModel: см.
-«Repeated Taps» в `docs/agents/architecture.md`.
+ViewModels prevent duplicate writes from a double tap on ✓. See [repeated taps](agents/architecture.md#repeated-taps).
 
-Типичная фича целиком:
+A complete feature example:
 
 ```kotlin
 class HistoryFeatureImpl @Inject constructor() : HistoryFeatureApi {
@@ -300,48 +236,37 @@ class HistoryFeatureImpl @Inject constructor() : HistoryFeatureApi {
 }
 ```
 
-Фича регистрирует **только свои** экраны. Чтобы открыть чужой экран, ей нужен только ключ из
-чужого `:api` модуля — не его `FeatureApi`, не его screen-композабл.
+Register only the feature's own screens. To open another screen, use its key from `:api` without importing its `FeatureApi` or composable.
 
-### 3. Все ключи приложения
+### 3. Application keys
 
-| Ключ | Модуль | Аргументы | Где живёт |
-| --- | --- | --- | --- |
-| `SplashKey` | `feature:splash-screen:api` | — | корневой стек |
-| `AuthKey` | `feature:auth:api` | — | корневой стек |
-| `MainKey` | `app` (internal) | — | корневой стек |
-| `TransactionsTodayKey` | `feature:transactions-today:api` | `isIncome` | вкладки «Расходы»/«Доходы» |
-| `HistoryKey` | `feature:history:api` | `isIncome` | стек вкладки |
-| `AnalysisKey` | `feature:analysis:api` | `isIncome` | стек вкладки |
-| `TransactionKey` | `feature:transaction:api` | `isIncome`, `transactionId?` | стек вкладки |
-| `MyAccountsKey` | `feature:my-accounts:api` | — | вкладка «Счета» |
-| `AccountKey` | `feature:account:api` | `accountId?` | стек вкладки |
-| `CategoryKey` | `feature:category:api` | — | вкладка «Категории» |
-| `SettingsKey` | `feature:settings:api` | — | вкладка «Настройки» |
-| `AboutTheProgramKey` | `feature:settings:api` | — | стек вкладки |
-| `SecurityKey`, `CreatePinKey` | `feature:security:api` | — | стек вкладки |
-| `DesignAppKey` | `feature:design-app:api` | — | стек вкладки |
-| `HapticsKey` | `feature:haptics:api` | — | стек вкладки |
-| `SoundsKey` | `feature:sounds:api` | — | стек вкладки |
-| `LanguagesKey` | `feature:languages:api` | — | стек вкладки |
-| `SynchronizationKey` | `feature:synchronization:api` | — | стек вкладки |
-| `ProfileKey`, `ProfileAuthKey` | `feature:auth:api` | — | стек вкладки «Настройки» |
+| Key | Module | Arguments | Stack |
+|---|---|---|---|
+| `SplashKey` | `feature:splash-screen:api` | — | Root |
+| `AuthKey` | `feature:auth:api` | — | Root |
+| `MainKey` | `app` (internal) | — | Root |
+| `TransactionsTodayKey` | `feature:transactions-today:api` | `isIncome` | Expenses / Income |
+| `HistoryKey` | `feature:history:api` | `isIncome` | Tab stack |
+| `AnalysisKey` | `feature:analysis:api` | `isIncome` | Tab stack |
+| `TransactionKey` | `feature:transaction:api` | `isIncome`, `transactionId?` | Tab stack |
+| `MyAccountsKey` | `feature:my-accounts:api` | — | Accounts |
+| `AccountKey` | `feature:account:api` | `accountId?` | Tab stack |
+| `CategoryKey` | `feature:category:api` | — | Categories |
+| `SettingsKey` | `feature:settings:api` | — | Settings |
+| `AboutTheProgramKey` | `feature:settings:api` | — | Tab stack |
+| `SecurityKey`, `CreatePinKey` | `feature:security:api` | — | Tab stack |
+| `DesignAppKey` | `feature:design-app:api` | — | Tab stack |
+| `HapticsKey` | `feature:haptics:api` | — | Tab stack |
+| `SoundsKey` | `feature:sounds:api` | — | Tab stack |
+| `LanguagesKey` | `feature:languages:api` | — | Tab stack |
+| `SynchronizationKey` | `feature:synchronization:api` | — | Tab stack |
+| `ProfileKey`, `ProfileAuthKey` | `feature:auth:api` | — | Settings tab |
 
-Два ключа для авторизации — не дубль, а два разных сценария одного экрана:
+`AuthKey` handles initial sign-in in the root stack without bottom navigation. Success replaces the stack with `MainKey`. `ProfileAuthKey` handles sign-in from Profile within Settings. Success calls `back(from = ProfileAuthKey)`. The two types replace `auth-screen` and `settings/profile-screen/auth-screen`.
 
-- `AuthKey` — вход как точка входа в приложение (корневой стек, без нижней навигации);
-  после успеха хост заменяет стек на `MainKey`;
-- `ProfileAuthKey` — повторный вход из профиля (внутри вкладки «Настройки», нижняя навигация
-  на месте); после успеха просто `back(from = ProfileAuthKey)`.
+### 4. Assembling `Set<FeatureApi>`
 
-Раньше это различие выражалось двумя строковыми маршрутами (`auth-screen` и
-`settings/profile-screen/auth-screen`), теперь — двумя типами.
-
-### 4. Сборка графа: `Set<FeatureApi>`
-
-Так как ключ можно зарегистрировать только один раз, а `TransactionKey` открывается и из
-«Операций за сегодня», и из «Истории», регистрация вынесена из фич наверх. Состав графа —
-это Hilt-мультибиндинг:
+`TransactionKey` is reachable from Today and History. Hilt multibinding registers the feature once.
 
 ```kotlin
 // app/di/FeatureNavigationModule.kt
@@ -350,7 +275,7 @@ class HistoryFeatureImpl @Inject constructor() : HistoryFeatureApi {
 interface FeatureNavigationModule {
     @Binds @IntoSet fun bindTransactionsTodayFeature(impl: TransactionsTodayFeatureApi): FeatureApi
     @Binds @IntoSet fun bindTransactionFeature(impl: TransactionFeatureApi): FeatureApi
-    // ... 15 фич
+    // ... 15 features
 }
 ```
 
@@ -361,28 +286,21 @@ entryProvider = entryProvider<NavKey> {
 }
 ```
 
-Что это даёт:
+A binding adds the feature to the graph without edits to other features. Each feature owns its keys. Splash and root authentication register explicitly in `RootNavDisplay` because they use a separate stack and completion callbacks.
 
-- фича не может «потеряться» — её экраны в графе, как только есть привязка;
-- фича не может занять чужой ключ;
-- добавление фичи не требует правок в других фичах.
-
-Splash и корневая авторизация в набор **не входят**: они регистрируются явно в
-`RootNavDisplay`, потому что живут в другом back stack и сообщают о завершении коллбэком.
-
-### 5. Корневой back stack
+### 5. Root back stack
 
 ```kotlin
 val backStack = rememberNavBackStack(SplashKey)
 
 NavDisplay(backStack = backStack, onBack = { backStack.removeAt(backStack.lastIndex) }, ...) {
-    splashFeatureApi.registerEntries(scope = this, onFinish = { /* → AuthKey или MainKey */ })
+    splashFeatureApi.registerEntries(scope = this, onFinish = { /* → AuthKey or MainKey */ })
     authFeatureApi.registerRootEntries(scope = this, onAuthSuccess = { backStack.replaceAll(MainKey) })
     entry<MainKey> { mainScreen() }
 }
 ```
 
-Переходы здесь — это не «положить сверху», а **заменить стек целиком**:
+Root transitions replace the entire stack, equivalent to `popUpTo(0) { inclusive = true }` in Navigation 2.
 
 ```kotlin
 private fun NavBackStack<NavKey>.replaceAll(key: NavKey) {
@@ -391,31 +309,26 @@ private fun NavBackStack<NavKey>.replaceAll(key: NavKey) {
 }
 ```
 
-Полный аналог `popUpTo(0) { inclusive = true }` из Navigation 2, только видно, что именно
-происходит.
+| Event | Action |
+|---|---|
+| Splash ends, unauthorized | `replaceAll(AuthKey)` |
+| Splash ends, authorized | `replaceAll(MainKey)` |
+| Login succeeds on `AuthKey` | `replaceAll(MainKey)` |
+| `AuthStatus.UNAUTHORIZED` at any point | `replaceAll(AuthKey)` through `LaunchedEffect` |
 
-Логика:
+### 6. Tab back stacks
 
-| Событие | Действие |
-| --- | --- |
-| splash закончился, пользователь не авторизован | `replaceAll(AuthKey)` |
-| splash закончился, пользователь авторизован | `replaceAll(MainKey)` |
-| успешный вход на `AuthKey` | `replaceAll(MainKey)` |
-| `AuthStatus.UNAUTHORIZED` (разлогин в любой момент) | `replaceAll(AuthKey)` — реактивно, через `LaunchedEffect` |
-
-### 6. Back stack вкладок
-
-`TopLevelBackStack` — реализация `Navigator`, у которой пять независимых стеков:
+`TopLevelBackStack` manages five independent stacks.
 
 ```kotlin
 class TopLevelBackStack(
-    private val tabKeys: List<NavKey>,                 // 5 корневых ключей вкладок
-    private val tabStacks: List<NavBackStack<NavKey>>, // 5 стеков
-    private val currentTabIndex: MutableIntState       // выбранная вкладка
+    private val tabKeys: List<NavKey>,                 // 5 tab roots
+    private val tabStacks: List<NavBackStack<NavKey>>, // 5 stacks
+    private val currentTabIndex: MutableIntState       // Selected tab
 ) : Navigator
 ```
 
-Ключевая функция — какой список отдать в `NavDisplay`:
+`displayStack` determines the list passed to `NavDisplay`.
 
 ```kotlin
 val displayStack: List<NavKey>
@@ -426,44 +339,35 @@ val displayStack: List<NavKey>
     }
 ```
 
-То есть: экраны текущей вкладки, а под ними — корень стартовой вкладки («Расходы»), если мы
-не на ней. Пример состояний:
+Outside the starting tab, the current stack sits above the Expenses root.
 
-| Что делает пользователь | `displayStack` |
-| --- | --- |
-| открыл приложение | `[Расходы]` |
-| Расходы → История | `[Расходы, История(расходы)]` |
-| переключился на «Настройки» | `[Расходы, Настройки]` |
-| Настройки → Безопасность → PIN | `[Расходы, Настройки, Безопасность, PIN]` |
-| вернулся на «Расходы» | `[Расходы, История(расходы)]` — стек вкладки сохранён |
+| Action | `displayStack` |
+|---|---|
+| Launch | `[Expenses]` |
+| Expenses → History | `[Expenses, History(expenses)]` |
+| Switch to Settings | `[Expenses, Settings]` |
+| Settings → Security → PIN | `[Expenses, Settings, Security, PIN]` |
+| Return to Expenses | `[Expenses, History(expenses)]` with the stack preserved |
 
-Отсюда бесплатно получается поведение «назад», совпадающее со старым
-`popUpTo(startDestination) { saveState = true }`:
+Back behaves like `popUpTo(startDestination) { saveState = true }`.
 
 ```kotlin
-fun back() {   // системный «назад»; фичи зовут back(from), который проверяет вершину и вызывает его
+fun back() {   // системный Back; фичи зовут back(from), который проверяет вершину и вызывает его
     when {
-        currentStack.size > 1 -> currentStack.removeAt(currentStack.lastIndex)  // назад внутри вкладки
+        currentStack.size > 1 -> currentStack.removeAt(currentStack.lastIndex)  // Back inside tab
         currentTabIndex.intValue != START_TAB_INDEX ->
-            currentTabIndex.intValue = START_TAB_INDEX                          // с корня вкладки → на стартовую
+            currentTabIndex.intValue = START_TAB_INDEX                          // Tab root → start tab
     }
-    // на корне стартовой вкладки не делаем ничего: NavDisplay не вызовет onBack,
-    // событие уйдёт системе и приложение свернётся
+    // At the start tab root NavDisplay does not call onBack.
+    // System back minimizes the app.
 }
 ```
 
-Подсветка вкладки идёт по `currentTabKey` (корню стека), а не по текущему экрану — поэтому
-на «Истории» или «Аналитике» подсвечена та вкладка, из которой их открыли.
+`currentTabKey` selects the highlighted tab by stack root. History and Analysis therefore highlight the originating tab. Expenses and Income share a screen with distinct `TransactionsTodayKey(isIncome = false / true)` values and independent stacks.
 
-Вкладки «Расходы» и «Доходы» — это один экран с разными ключами
-(`TransactionsTodayKey(isIncome = false / true)`), то есть две полностью независимые
-стопки экранов.
+### 7. Arguments and ViewModel
 
-### 7. Аргументы и ViewModel
-
-`NavEntry` не носит `Bundle`, поэтому **`SavedStateHandle` больше не содержит аргументов
-навигации**. Экранам аргументы приходят из ключа, а ViewModel получают их через
-assisted-фабрики Hilt:
+`NavEntry` carries no `Bundle`, so `SavedStateHandle` no longer contains navigation arguments. Screens read fields from keys and pass them to Hilt assisted factories.
 
 ```kotlin
 @HiltViewModel(assistedFactory = HistoryViewModel.Factory::class)
@@ -492,32 +396,23 @@ fun HistoryScreen(
 )
 ```
 
-Так сделано в `Transaction`, `History`, `Analysis`, `Account`. Плюс: аргумент виден в
-сигнатуре конструктора, и юнит-тест просто передаёт значение вместо мока `SavedStateHandle`.
+Transaction, History, Analysis and Account use this pattern. Constructor arguments are explicit and tests supply values directly. Screens without arguments still use `hiltViewModel()`.
 
-Экраны без аргументов навигации по-прежнему используют обычный `hiltViewModel()`.
+### 8. State retention
 
-### 8. Что и где сохраняется
+| State | Mechanism |
+|---|---|
+| Root (`SplashKey`, `AuthKey`, `MainKey`) | `rememberNavBackStack` in `RootNavDisplay` |
+| Tab stacks | `rememberNavBackStack` per tab in `rememberTopLevelBackStack` |
+| Selected tab | `rememberSaveable { mutableIntStateOf(0) }` |
+| Screen `rememberSaveable` | `rememberSaveableStateHolderNavEntryDecorator` |
+| Screen ViewModel | `rememberViewModelStoreNavEntryDecorator` while the key remains in the stack |
 
-| Состояние | Как сохраняется |
-| --- | --- |
-| корневой стек (`SplashKey`/`AuthKey`/`MainKey`) | `rememberNavBackStack` в `RootNavDisplay` |
-| стек каждой вкладки | `rememberNavBackStack` на вкладку в `rememberTopLevelBackStack` |
-| выбранная вкладка | `rememberSaveable { mutableIntStateOf(0) }` |
-| `rememberSaveable` внутри экрана | `rememberSaveableStateHolderNavEntryDecorator` |
-| ViewModel экрана | `rememberViewModelStoreNavEntryDecorator` (живёт, пока ключ в стеке) |
+Manual verification with `adb shell am kill` and restoration from Recents returned to the same screen and tab while preserving the other stacks.
 
-Проверено вручную: после `adb shell am kill` и возврата из recents приложение открывается на
-том же экране той же вкладки, стеки остальных вкладок целы.
+### 9. Animation
 
-### 9. Анимации
-
-В графе вкладок переходы отключены (`EnterTransition.None` / `ExitTransition.None`) — так же,
-как было на Navigation 2, где `NavHost` нижней навигации задавал `None` для всех четырёх
-переходов. Корневой граф использует анимации Navigation 3 по умолчанию.
-
-Если понадобится анимация для отдельного экрана — она задаётся метаданными конкретного
-`entry`, а не глобально:
+Tab navigation uses `EnterTransition.None` and `ExitTransition.None` as in the four Navigation 2 `NavHost` transitions. The root uses Navigation 3 defaults. Set per-screen animations in entry metadata.
 
 ```kotlin
 scope.entry<TransactionKey>(
@@ -527,24 +422,24 @@ scope.entry<TransactionKey>(
 
 ---
 
-## Часть III — практика
+## Part III — Practice
 
-### 1. Добавить экран в существующую фичу
+### 1. Add a screen to an existing feature
 
-1. Ключ в `:api` модуле фичи:
+1. Declare the key in `:api`.
    ```kotlin
    @Serializable
    data object AboutTheProgramKey : NavKey
    ```
-2. Регистрация в `<Feature>Impl.registerEntries`:
+2. Register it in `<Feature>Impl.registerEntries`.
    ```kotlin
    scope.entry<AboutTheProgramKey> { AboutTheProgramScreen(modifier = modifier) }
    ```
-3. Переход туда, откуда экран открывается: `navigator.goTo(AboutTheProgramKey)`.
+3. Navigate with `navigator.goTo(AboutTheProgramKey)`.
 
-Больше ничего: экран уже в графе, потому что фича уже в `Set<FeatureApi>`.
+The existing `Set<FeatureApi>` binding already includes the screen.
 
-### 2. Добавить экран с аргументом
+### 2. Add a screen with arguments
 
 ```kotlin
 @Serializable
@@ -561,77 +456,68 @@ scope.entry<AccountKey> { accountKey ->
 ```
 
 ```kotlin
-navigator.goTo(AccountKey(accountId = "42"))   // редактирование
-navigator.goTo(AccountKey())                   // создание
+navigator.goTo(AccountKey(accountId = "42"))   // Edit
+navigator.goTo(AccountKey())                   // Create
 ```
 
-Если аргумент нужен ViewModel — assisted-фабрика (см. часть II, п. 7).
+Use an assisted factory if the ViewModel needs the argument. See Part II, section 7.
 
-### 3. Добавить новую фичу
+### 3. Add a feature
 
-Полный чек-лист — в скилле `new-module`. Навигационная часть:
+See [new-module](../.agents/skills/new-module/SKILL.md) for the full checklist.
 
-1. `<Name>Key.kt` в `:api` (`@Serializable`);
-2. `<Name>FeatureImpl : <Name>FeatureApi` с `registerEntries`;
-3. `@Binds` в `<Name>BinderModule` (как и раньше);
-4. **`@Binds @IntoSet fun bind<Name>Feature(impl: <Name>FeatureApi): FeatureApi`** в
-   `app/di/FeatureNavigationModule.kt` — без этого экраны фичи не попадут в граф;
-5. если это новая вкладка — строка в `app/presenter/navigation/ScreenBottom.kt`.
+1. Add `<Name>Key.kt` in `:api` with `@Serializable`.
+2. Implement `<Name>FeatureImpl : <Name>FeatureApi` with `registerEntries`.
+3. Add `@Binds` in `<Name>BinderModule`.
+4. Register `@Binds @IntoSet fun bind<Name>Feature(impl: <Name>FeatureApi): FeatureApi` in `app/di/FeatureNavigationModule.kt`.
+5. For a new tab, add a row in `app/presenter/navigation/ScreenBottom.kt`.
 
-### 4. Открыть экран другой фичи
+### 4. Open another feature’s screen
 
-`:impl` фичи-инициатора добавляет зависимость на `:api` фичи-получателя (это разрешено
-правилами модульности) и вызывает `navigator.goTo(ЧужойKey)`. Инжектить чужой `FeatureApi`
-не нужно — раньше это было нужно только чтобы получить строку маршрута.
+The calling `:impl` depends on the destination `:api` and calls `navigator.goTo(OtherKey)`. Injecting another `FeatureApi` was only needed for string routes.
 
-### 5. Частые ошибки
+### 5. Common errors
 
-| Симптом | Причина |
-| --- | --- |
-| падение при навигации: нет `NavEntry` для ключа | фича не привязана `@IntoSet` в `FeatureNavigationModule`, либо `entry<Key>` не добавлен |
-| падение при регистрации графа: ключ уже добавлен | два `entry<Key>` для одного ключа — например, фича регистрирует чужой экран «как раньше» |
-| падение при сворачивании приложения | у ключа нет `@Serializable` |
-| после смерти процесса приложение открывается с нуля | стек создан через `remember`, а не `rememberNavBackStack` |
-| ViewModel не пересоздаётся при смене аргумента | у `hiltViewModel(...)` один и тот же `NavEntry` — проверь, что аргумент реально в ключе, а ключи различаются (`data class` даёт разный `equals`) |
-| экран не подсвечивает свою вкладку | вкладка определяется корнем стека; экран открыт `goTo` не из своей вкладки |
+| Symptom | Cause |
+|---|---|
+| No `NavEntry` for key | Missing `@IntoSet` in `FeatureNavigationModule` or missing `entry<Key>` |
+| Duplicate registration | Two entries for one key, often a feature registering another feature's screen |
+| Crash on backgrounding | Missing `@Serializable` |
+| Fresh start after process death | Stack uses `remember` instead of `rememberNavBackStack` |
+| ViewModel survives argument change | `hiltViewModel(...)` receives the same `NavEntry`. Check the key fields and `data class` equality. |
+| Incorrect highlighted tab | `goTo` opened the screen from another tab, whose root determines selection |
 
-### 6. Тесты
+### 6. Tests
 
-| Тест | Что проверяет |
-| --- | --- |
-| `core/feature-api/.../NavExtTest` | `register` делегирует в `FeatureApi.registerEntries` |
-| `app/.../ScreenBottomTest` | состав и порядок вкладок, ключи «Расходы»/«Доходы» различимы |
-| `app/.../TopLevelBackStackTest` | `goTo`/`back`, независимость стеков вкладок, возврат на стартовую вкладку, `displayStack` |
-| тесты ViewModel (`Transaction`, `History`, `Analysis`, `Account`) | поведение с аргументами навигации, переданными в конструктор |
+| Test | Checks |
+|---|---|
+| `core/feature-api/.../NavExtTest` | `register` delegates to `FeatureApi.registerEntries` |
+| `app/.../ScreenBottomTest` | Tab order and distinct Expenses and Income keys |
+| `app/.../TopLevelBackStackTest` | `goTo`, `back`, independent stacks, returning to the start tab and `displayStack` |
+| ViewModel tests (`Transaction`, `History`, `Analysis`, `Account`) | Constructor arguments from navigation |
 
 ---
 
-## Версии и ограничения
+## Versions and limitations
 
-- `androidx.navigation3:navigation3-runtime` / `navigation3-ui` — **1.1.5**.
-- `androidx.lifecycle:lifecycle-viewmodel-navigation3` — **2.10.0**. Версия 2.11.0 требует
-  `compileSdk 37` (а он же уходит в `targetSdk` проекта), поэтому зафиксирована 2.10.x —
-  обновление: [FM-132](https://github.com/IliaVoskoboinikov/Finance-Manager/issues/132).
-- `androidx.hilt:hilt-navigation3` не существует — Hilt подключается обычным
-  `hilt-navigation-compose`.
-- Deep links не поддерживаются (как и раньше): в Navigation 3 их нужно разбирать
-  самостоятельно — `Intent` → список ключей → back stack —
-  [FM-93](https://github.com/IliaVoskoboinikov/Finance-Manager/issues/93).
-- Адаптивные раскладки (`Scene`/`SceneStrategy`) не используются: везде однопанельный режим —
-  [FM-131](https://github.com/IliaVoskoboinikov/Finance-Manager/issues/131).
+- `androidx.navigation3:navigation3-runtime` and `navigation3-ui` — **1.1.5**.
+- `androidx.lifecycle:lifecycle-viewmodel-navigation3` — **2.10.0**. Version 2.11.0 needs `compileSdk 37`, also used for `targetSdk`. See [FM-132](https://github.com/IliaVoskoboinikov/Finance-Manager/issues/132).
+- Use `hilt-navigation-compose`. There is no `androidx.hilt:hilt-navigation3`.
+- Deep links require manual `Intent` → keys → back stack handling and are unsupported. See [FM-93](https://github.com/IliaVoskoboinikov/Finance-Manager/issues/93).
+- Single-pane layouts only. Adaptive `Scene` and `SceneStrategy` are tracked in [FM-131](https://github.com/IliaVoskoboinikov/Finance-Manager/issues/131).
 
-## Ключевые файлы
+## Key files
 
-| Файл | Роль |
-| --- | --- |
-| `core/feature-api/.../FeatureApi.kt` | контракт фичи: регистрация `NavEntry` |
-| `core/feature-api/.../Navigator.kt` | `goTo` / `back`, доступные фиче |
+| File | Role |
+|---|---|
+| `core/feature-api/.../FeatureApi.kt` | Register `NavEntry` |
+| `core/feature-api/.../Navigator.kt` | `goTo` and `back` |
 | `core/feature-api/.../NavExt.kt` | `EntryProviderScope.register(featureApi, ...)` |
-| `feature/*/api/.../*Key.kt` | публичные ключи экранов фичи (`@Serializable`) |
-| `feature/*/impl/.../navigation/*FeatureImpl.kt` | регистрация экранов фичи |
-| `app/di/FeatureNavigationModule.kt` | состав графа: `Set<FeatureApi>` |
-| `app/presenter/navigation/RootNavDisplay.kt` | корневой граф (старт / авторизация / главный) |
-| `app/presenter/navigation/MainNavDisplay.kt` | граф экранов под нижней навигацией |
-| `app/presenter/navigation/TopLevelBackStack.kt` | отдельный back stack на вкладку |
-| `app/presenter/navigation/ScreenBottom.kt` | вкладки нижней навигации |
-| `app/presenter/navigation/MainKey.kt` | ключ оболочки приложения |
+| `feature/*/api/.../*Key.kt` | Public `@Serializable` keys |
+| `feature/*/impl/.../navigation/*FeatureImpl.kt` | Feature screen registration |
+| `app/di/FeatureNavigationModule.kt` | `Set<FeatureApi>` |
+| `app/presenter/navigation/RootNavDisplay.kt` | Startup, authentication and main shell |
+| `app/presenter/navigation/MainNavDisplay.kt` | Tab graph |
+| `app/presenter/navigation/TopLevelBackStack.kt` | Separate tab stacks |
+| `app/presenter/navigation/ScreenBottom.kt` | Bottom navigation tabs |
+| `app/presenter/navigation/MainKey.kt` | Shell key |

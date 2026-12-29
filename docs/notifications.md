@@ -1,28 +1,21 @@
-# Уведомления
+# Notifications
 
-Этот документ описывает, как в **Finance Manager** устроены пользовательские уведомления:
-локальное напоминание о неактивности, приём push-сообщений и модель адресации пушей.
+**English** · [Русский](notifications.ru.md)
 
-## Цели
+Finance Manager supports a local inactivity reminder and incoming push notifications. This guide describes both mechanisms and how recipients are selected.
 
-- Показывать пользователю уведомления из библиотечного модуля, не отдавая ему владение
-  конфигурацией WorkManager и не размазывая работу с каналами по фичам.
-- Напоминать о себе, если пользователь **давно не открывал приложение**, — и отсчитывать
-  это от реальной активности, а не от технических стартов процесса.
-- Принимать широковещательные пуши (Firebase Console и рассылки бэкенда).
-- Не падать и не спамить, когда разрешения нет, уведомления выключены или Firebase
-  не инициализирован.
+## Goals
 
-## Общая схема
+- Display notifications from a library without owning WorkManager configuration or duplicating channel management across features.
+- Remind users after inactivity measured from actual app use rather than process launches.
+- Receive broadcasts from Firebase Console and the backend.
+- Handle denied permission, disabled notifications and an uninitialized Firebase instance without crashes or repeated prompts.
 
-Уведомления живут в `:core:notifications` и опираются на:
+## Overview
 
-- `:core:workmanager` — `DelegatingWorker`, позволяющий ставить в очередь `@HiltWorker`;
-- `:app` — `MainActivity` как источник события «пользователь здесь» и место запроса
-  runtime-разрешения.
+`:core:notifications` uses `DelegatingWorker` from `:core:workmanager` to schedule `@HiltWorker` jobs. `MainActivity` in `:app` reports user activity and requests runtime permission.
 
-Модуль намеренно не зависит ни от `core:data`, ни от фич: он ничего не знает о доменных
-сущностях и только показывает то, что ему передали.
+The module displays messages without depending on `core:data`, features or domain entities.
 
 ```mermaid
 flowchart TB
@@ -47,31 +40,24 @@ flowchart TB
       Subs["PushSubscriptionManager"]
     end
 
-    Helper["NotificationHelper\n(канал + NotificationManagerCompat)"]
+    Helper["NotificationHelper\n(channel + NotificationManagerCompat)"]
 
     MA -->|"onUserActive()"| Sched
     MA -->|"subscribeToBroadcasts()"| Subs
-    Sched -->|"OneTimeWork + 7 дней"| Delegating
+    Sched -->|"OneTimeWork + 7 days"| Delegating
     Delegating -->|"HiltWorkerFactory"| InWorker
     InWorker --> Helper
     Service --> Helper
     Firebase(["FCM"]) -->|"push"| Service
 ```
 
-## Напоминание о неактивности
+## Inactivity reminder
 
-### Почему отсчёт идёт от `ON_START`, а не от старта процесса
+### Why count from `ON_START` instead of process startup?
 
-Это главное проектное решение модуля, и оно неочевидно.
+`Application.onCreate()` runs for every process start. WorkManager periodically starts the process for sync (every four hours by default, see [synchronization](./synchronization.md)). Push delivery and broadcasts can also start it.
 
-`Application.onCreate()` вызывается при **любом** старте процесса, а не только когда
-пользователь открыл приложение. Процесс регулярно поднимает система: WorkManager ради
-периодической синхронизации (по умолчанию раз в 4 часа, см.
-[`synchronization.md`](./synchronization.md)), доставка пуша, broadcast.
-
-Если взводить таймер в `App.onCreate()`, отсчёт сбрасывается чаще, чем истекает, и
-напоминание **не может сработать никогда**. Поэтому источник события — `ON_START`
-у `ProcessLifecycleOwner`, то есть выход приложения на передний план:
+Starting the timer in `App.onCreate()` would reset it more often than it expires. Instead, use `ProcessLifecycleOwner` and `ON_START` when the app enters the foreground.
 
 ```kotlin
 private val inactivityObserver = LifecycleEventObserver { _, event ->
@@ -81,12 +67,9 @@ private val inactivityObserver = LifecycleEventObserver { _, event ->
 }
 ```
 
-### Почему `OneTimeWork`, а не `PeriodicWork`
+### Why use `OneTimeWork` instead of `PeriodicWork`?
 
-Нужная семантика — «напомнить через 7 дней после последнего визита», то есть
-**перевзводимый таймер**. У периодической задачи период не сдвигается: она продолжает
-тикать от момента постановки. К тому же `ExistingPeriodicWorkPolicy.REPLACE` признан
-устаревшим.
+The reminder is due seven days after the last visit. A periodic task keeps counting from the original schedule. `ExistingPeriodicWorkPolicy.REPLACE` is deprecated.
 
 ```kotlin
 val request = OneTimeWorkRequestBuilder<DelegatingWorker>()
@@ -101,146 +84,94 @@ workManager.enqueueUniqueWork(
 )
 ```
 
-`REPLACE` отменяет предыдущий отсчёт и начинает новый. Воркер себя **не перепланирует**:
-за одну паузу пользователь получает одно напоминание, следующий отсчёт начнётся, когда он
-снова откроет приложение.
+`REPLACE` restarts the countdown. The worker does not reschedule itself. The user gets one reminder per period of inactivity. Opening the app starts the next countdown.
 
-## `DelegatingWorker` и `:core:workmanager`
+## `DelegatingWorker` and `:core:workmanager`
 
-`:app` не реализует `Configuration.Provider`, поэтому WorkManager инициализируется по
-умолчанию и его фабрика умеет создавать только воркеры с конструктором
-`(Context, WorkerParameters)`. `@HiltWorker` с внедрёнными зависимостями ей недоступен.
+`:app` does not implement `Configuration.Provider`. The default WorkManager factory can create workers with `(Context, WorkerParameters)` but cannot inject dependencies into `@HiltWorker`.
 
-Обход (взят из [Now in Android](https://github.com/android/nowinandroid)): в очередь
-ставится `DelegatingWorker`, а имя настоящего воркера едет в `inputData` и разрешается
-через `HiltWorkerFactory`.
+The workaround from [Now in Android](https://github.com/android/nowinandroid) enqueues `DelegatingWorker`. It reads the target worker name from `inputData` and resolves it through `HiltWorkerFactory`.
 
-Раньше примитив лежал в `:sync` и был `internal`. Когда второму потребителю
-(`:core:notifications`) понадобилось то же самое, он вынесен в `:core:workmanager`:
-зависимость `core:* → :sync` означала бы, что базовая библиотека тянет прикладной сервис
-вместе со всем его графом (`core:data`, Retrofit, Room, DataStore).
+Originally internal to `:sync`, the worker moved to `:core:workmanager` when `:core:notifications` also needed it. A `core:* → :sync` dependency would pull in the service and its entire graph (`core:data`, Retrofit, Room and DataStore).
 
-> **Альтернатива, не реализованная сознательно.** Если `:app` возьмёт на себя
-> `Configuration.Provider` с `HiltWorkerFactory` и уберёт дефолтный
-> `WorkManagerInitializer` из `androidx.startup`, посредник станет не нужен вовсе:
-> `@HiltWorker` будут ставиться в очередь напрямую по классу. Это упростит и `:sync`, и
-> `:core:notifications`, но затрагивает инициализацию приложения. Задача —
-> [FM-109](https://github.com/IliaVoskoboinikov/Finance-Manager/issues/109).
+> An alternative would have `:app` implement `Configuration.Provider` with `HiltWorkerFactory` and remove the default `WorkManagerInitializer` from `androidx.startup`. That would enable direct scheduling of `@HiltWorker` and simplify both consumers, at the cost of changing app initialization. See [FM-109](https://github.com/IliaVoskoboinikov/Finance-Manager/issues/109).
 
-## Push
+## Push notifications
 
-### Модель адресации
+### Addressing model
 
-| Способ | Кто шлёт | Нужен ли topic | Статус |
+| Audience | Sender | Topic required | Status |
 |---|---|---|---|
-| Все пользователи из Firebase Console | Console (адресация по app ID) | нет | работает |
-| Все пользователи с бэкенда | FCM HTTP v1 → `/topics/all` | **да** | работает |
-| Конкретное устройство / пользователь | FCM HTTP v1 → `token` | нет, нужна база токенов | **не реализовано** |
+| All users via Firebase Console | Console by app ID | No | Available |
+| All users via backend | FCM HTTP v1 → `/topics/all` | Yes | Available |
+| Specific user or device | FCM HTTP v1 → `token` | No, requires token storage | Planned |
 
-Подписка на topic нужна именно для серверных рассылок: она позволяет слать всем одним
-запросом и не хранить базу устройств. Токен при этом никуда не передаётся.
+The topic lets the backend broadcast with one request without maintaining a device database. The device does not send its token to the backend.
 
-### Приём
+### Payload
 
-`FinanceFcmService.onMessageReceived` читает и `notification`, и `data` payload:
-для notification-сообщений система вызывает колбэк только когда приложение на переднем
-плане (иначе уведомление рисует сам SDK), для data-сообщений — всегда.
+`FinanceFcmService.onMessageReceived` reads `notification` and `data` payloads. The callback runs for notification messages only in the foreground. In the background the SDK displays those notifications. Data messages always invoke the callback.
 
-Id уведомления выводится из `messageId`, чтобы разные пуши не затирали друг друга
-в шторке. Пуш без текста игнорируется.
+Notification IDs derive from `messageId` so distinct messages do not overwrite each other. Messages without text are ignored.
 
-### Ленивое получение `FirebaseMessaging`
+### Lazy initialization of `FirebaseMessaging`
 
-`FirebaseMessaging.getInstance()` требует поднятого `FirebaseApp`. Если внедрять его
-напрямую, SDK дёргается уже при сборке Hilt-графа, и падает любой процесс без
-инициализированного Firebase — включая Robolectric-тесты, которые поднимают граф целиком.
-Поэтому в `PushSubscriptionManagerImpl` внедряется `Provider<FirebaseMessaging>`, а
-подписка вызывается из `MainActivity`, где `FirebaseApp` гарантированно поднят своим
-`ContentProvider`.
+`FirebaseMessaging.getInstance()` requires `FirebaseApp`. Direct injection would initialize the SDK while Hilt builds the graph and fail in processes without Firebase, including Robolectric tests. `PushSubscriptionManagerImpl` therefore receives `Provider<FirebaseMessaging>`. `MainActivity` initiates subscription after the Firebase `ContentProvider` has initialized the app.
 
-## Разрешения
+## Permissions
 
-`POST_NOTIFICATIONS` объявлено в манифесте `:core:notifications` и запрашивается в
-`MainActivity` на Android 13+. Отказ — штатный сценарий: `NotificationHelper` молча
-пропускает показ, вызывающему проверять ничего не нужно.
+`:core:notifications` declares `POST_NOTIFICATIONS`. `MainActivity` requests it on Android 13+. `NotificationHelper` silently skips display on denial.
 
-Проверка `checkSelfPermission` развёрнута прямо в `showNotification`, а не спрятана в
-хелпер: lint-правило `MissingPermission` не отслеживает межпроцедурный поток. Случай
-«разрешение есть, но уведомления выключены в системных настройках» закрывает
-`areNotificationsEnabled()`.
+`showNotification` calls `checkSelfPermission` directly because `MissingPermission` does not follow interprocedural flow. `areNotificationsEnabled()` handles disabled notifications despite granted permission.
 
-## Адресные пуши: как будут устроены
+## Targeted delivery design
 
-Сценарий «отправить пуш конкретному пользователю» ещё не реализован и требует работы с
-обеих сторон. Ниже — договорённость о том, как он будет устроен; работа ведётся эпиком
-[FM-58](https://github.com/IliaVoskoboinikov/Finance-Manager/issues/58), серверная часть —
-в карточке [FM-60](https://github.com/IliaVoskoboinikov/Finance-Manager/issues/60).
+Targeted push requires client and backend work. The proposed design is tracked by [FM-58](https://github.com/IliaVoskoboinikov/Finance-Manager/issues/58) and [FM-60](https://github.com/IliaVoskoboinikov/Finance-Manager/issues/60) for the backend.
 
-### Бэкенд
+### Backend
 
-1. **Хранилище токенов** — таблица `device_tokens`: `user_id`, `token` (unique),
-   `platform`, `app_version`, `locale`, `timezone`, `created_at`, `last_seen_at`.
-2. **Ручки** (авторизованные, под текущим `AuthInterceptor`):
-    - `POST /api/v1/devices` — upsert токена с привязкой к текущему пользователю;
-    - `DELETE /api/v1/devices/{token}` — при логауте.
-3. **Отправка** — service-account credentials, `POST
-   https://fcm.googleapis.com/v1/projects/{id}/messages:send` с таргетом `token`.
-4. **Гигиена токенов.** На ответы `UNREGISTERED` и `INVALID_ARGUMENT` токен нужно удалять
-   из базы, иначе она зарастает мёртвыми записями. `SENDER_ID_MISMATCH` — признак чужого
-   токена.
-5. **Несколько устройств на пользователя** — слать во все его токены.
-6. **Переезд токена между пользователями.** Если на устройстве разлогинился А и зашёл Б,
-   старая привязка обязана исчезнуть, иначе Б получит пуши, адресованные А. Это утечка
-   персональных данных и самый лёгкий пункт для того, чтобы его проглядеть.
-7. Ретраи с экспоненциальным backoff на `5xx` и `429`.
+1. Store tokens in `device_tokens` with `user_id`, unique `token`, `platform`, `app_version`, `locale`, `timezone`, `created_at` and `last_seen_at`.
+2. Authenticate through `AuthInterceptor`. `POST /api/v1/devices` upserts a token for the current user. `DELETE /api/v1/devices/{token}` removes it at logout.
+3. Use service account credentials for `POST https://fcm.googleapis.com/v1/projects/{id}/messages:send` targeting `token`.
+4. Remove tokens after `UNREGISTERED` and `INVALID_ARGUMENT` to avoid stale records. `SENDER_ID_MISMATCH` indicates a token from another sender.
+5. Send to all tokens for a user with multiple devices.
+6. Remove the old association on account change. Otherwise user B may receive personal notifications for user A.
+7. Retry `5xx` and `429` with exponential backoff.
 
-### Мобильное приложение
+### Mobile app
 
-1. `FinanceFcmService.onNewToken` — не прямой сетевой вызов, а постановка задачи
-   в WorkManager: сети в этот момент может не быть, а токен терять нельзя.
-2. Регистрация также при старте и после логина — сервер мог потерять запись, тогда как
-   токен не ротировался.
-3. Логаут: на `AuthEvent.OnLogout` (см. [`auth.md`](./auth.md)) дёрнуть
-   `DELETE /devices` и `FirebaseMessaging.deleteToken()`.
-4. Локально хранить пару «последний отправленный токен + user id», чтобы не обращаться
-   к серверу на каждый запуск.
-5. Слой данных по конвенции проекта: `DeviceApiService` и DTO в `core:data`, репозиторий
-   с `DomainResult` (см. [`domain-result.md`](./domain-result.md)),
-   `RegisterPushTokenUseCase` в `core:domain`. `:core:notifications` зависит от
-   `core:domain`, но не от `core:data`.
-6. Если адресные пуши будут вести на конкретный экран — вернуть в `NotificationMessage`
-   поле `deepLink` (сейчас его нет как неиспользуемого) и смапить на `NavKey`
-   (см. [`navigation3.md`](./navigation3.md)).
+1. `FinanceFcmService.onNewToken` enqueues work in WorkManager so a missing connection cannot lose the token.
+2. Register on startup and after login because the server may have lost the record without token rotation.
+3. On `AuthEvent.OnLogout` (see [authentication](./auth.md)), call `DELETE /devices` and `FirebaseMessaging.deleteToken()`.
+4. Cache the last submitted token and user ID locally to avoid a call on every launch.
+5. Put `DeviceApiService` and DTOs in `core:data`, use [DomainResult](./domain-result.md) in the repository and put `RegisterPushTokenUseCase` in `core:domain`. `:core:notifications` depends on `core:domain` only.
+6. For navigation to a screen, restore the unused `deepLink` field in `NotificationMessage` and map it to `NavKey`. See [Navigation 3](./navigation3.md).
 
-## Решения и почему
+## Decisions and rationale
 
-- Неактивность отсчитывается от `ProcessLifecycleOwner.ON_START`, а не от старта процесса —
-  иначе фоновые запуски сбрасывали бы таймер быстрее, чем он истекает.
-- Таймер — одноразовая задача с `REPLACE`, потому что нужен сдвигаемый дедлайн,
-  а не периодичность.
-- `DelegatingWorker` вынесен в `:core:workmanager`, потому что потребителей стало два;
-  от самого паттерна можно избавиться, если `:app` возьмёт конфигурацию WorkManager себе.
-- Пуши широковещательные. Адресная доставка требует хранения токенов на бэкенде и
-  аккуратной работы с их жизненным циклом.
+- `ProcessLifecycleOwner.ON_START` prevents background launches from resetting the inactivity clock.
+- One-time work with `REPLACE` supports a moving deadline.
+- `DelegatingWorker` moved to `:core:workmanager` for two consumers. App-level WorkManager configuration could remove it.
+- Broadcasts work today. Targeted delivery requires server storage and careful token lifecycle management.
 
-## Связанные задачи
+## Related tasks
 
-| Задача | О чём |
-| :--- | :--- |
-| [FM-58](https://github.com/IliaVoskoboinikov/Finance-Manager/issues/58) | эпик «Адресные пуши» |
-| [FM-93](https://github.com/IliaVoskoboinikov/Finance-Manager/issues/93) | deep links: пуш ведёт на конкретный `NavKey` |
-| [FM-109](https://github.com/IliaVoskoboinikov/Finance-Manager/issues/109) | отказаться от `DelegatingWorker` и удалить `:core:workmanager` |
-| [FM-110](https://github.com/IliaVoskoboinikov/Finance-Manager/issues/110) | настройка напоминания о неактивности: порог и выключение |
-
-## Ключевые файлы
-
-| Файл | Роль |
+| Task | Scope |
 |---|---|
-| `core/notifications/.../NotificationHelperImpl.kt` | Канал, проверка разрешения, показ уведомления |
-| `core/notifications/.../model/NotificationMessage.kt` | Модель уведомления и реестр `NotificationIds` |
-| `core/notifications/.../scheduler/InactivityReminderSchedulerImpl.kt` | Перевзвод таймера неактивности |
-| `core/notifications/.../worker/InactivityWorker.kt` | `@HiltWorker`, показывающий напоминание |
-| `core/notifications/.../fcm/FinanceFcmService.kt` | Приём пушей, реакция на ротацию токена |
-| `core/notifications/.../fcm/PushSubscriptionManager.kt` | Подписка на topic рассылок |
-| `core/workmanager/.../DelegatingWorker.kt` | Постановка `@HiltWorker` в очередь |
-| `app/.../presenter/MainActivity.kt` | `ON_START` → `onUserActive()`, запрос разрешения |
+| [FM-58](https://github.com/IliaVoskoboinikov/Finance-Manager/issues/58) | Targeted push epic |
+| [FM-93](https://github.com/IliaVoskoboinikov/Finance-Manager/issues/93) | Deep links to `NavKey` |
+| [FM-109](https://github.com/IliaVoskoboinikov/Finance-Manager/issues/109) | Remove `DelegatingWorker` and `:core:workmanager` |
+| [FM-110](https://github.com/IliaVoskoboinikov/Finance-Manager/issues/110) | Reminder threshold and disabling |
+
+## Key files
+
+| File | Role |
+|---|---|
+| `core/notifications/.../NotificationHelperImpl.kt` | Channel, permission and display |
+| `core/notifications/.../model/NotificationMessage.kt` | Message and `NotificationIds` |
+| `core/notifications/.../scheduler/InactivityReminderSchedulerImpl.kt` | Restart inactivity timer |
+| `core/notifications/.../worker/InactivityWorker.kt` | `@HiltWorker` displaying the reminder |
+| `core/notifications/.../fcm/FinanceFcmService.kt` | Push and token rotation |
+| `core/notifications/.../fcm/PushSubscriptionManager.kt` | Topic subscription |
+| `core/workmanager/.../DelegatingWorker.kt` | Enqueue `@HiltWorker` |
+| `app/.../presenter/MainActivity.kt` | `ON_START` → `onUserActive()` and permission request |
