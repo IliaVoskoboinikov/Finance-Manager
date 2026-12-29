@@ -17,6 +17,7 @@ on:
       - 'core/database/build.gradle.kts'
       - 'core/database/schemas/**'
       - 'core/database/src/main/**'
+      - 'gradle/libs.versions.toml'
       - 'app/src/demo*/**'
       - 'app/build.gradle.kts'
       - '**/Demo*.kt'

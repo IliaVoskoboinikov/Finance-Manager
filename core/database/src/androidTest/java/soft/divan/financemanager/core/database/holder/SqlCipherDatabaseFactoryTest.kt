@@ -246,14 +246,16 @@ class SqlCipherDatabaseFactoryTest {
     }
 
     private fun verifyDrafts(db: SupportSQLiteDatabase) {
-        val query = "SELECT id, kind, recordId, amount, currencyId, moneyCurrencyId FROM form_drafts " +
-            "ORDER BY id"
+        val query = "SELECT id, kind, recordId, amount, currencyId, moneyCurrencyId, createdAt " +
+            "FROM form_drafts ORDER BY id"
         db.query(query).use { rows ->
             assertEquals(2, rows.count)
             assertTrue(rows.moveToFirst())
             assertEquals("done", rows.getString(0))
             assertEquals("completed", rows.getString(1))
+            assertEquals("", rows.getString(2))
             assertTrue(rows.isNull(5))
+            assertEquals("1970-01-01T00:00:00Z", rows.getString(6))
             assertTrue(rows.moveToNext())
             assertEquals("draft", rows.getString(0))
             assertEquals("account", rows.getString(1))
@@ -261,6 +263,7 @@ class SqlCipherDatabaseFactoryTest {
             assertEquals("25.", rows.getString(3))
             assertEquals("rub", rows.getString(4))
             assertTrue(rows.isNull(5))
+            assertEquals(LATE_EVENING_UTC, rows.getString(6))
         }
     }
 

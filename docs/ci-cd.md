@@ -350,6 +350,8 @@ flowchart LR
 и хранилище на эмуляторах API 30 и 36. Они запускаются по понедельникам в 03:17 UTC, вручную
 и перед публикацией. В PR запуск вызывают изменения самого workflow, `androidTest`, демо,
 `app/build.gradle.kts`, а также `src/main`, `schemas` или `build.gradle.kts` модуля `:core:database`.
+Любое изменение `gradle/libs.versions.toml` также запускает тесты, чтобы проверять обновления
+Room и SQLCipher даже без изменений исходного кода.
 Отчёты хранятся 7 дней. На локальном эмуляторе запусти
 `./gradlew :core:database:connectedDebugAndroidTest :core:security:connectedDebugAndroidTest :core:data:connectedDebugAndroidTest`.
 Ручная матрица устройств остаётся обязательной.
