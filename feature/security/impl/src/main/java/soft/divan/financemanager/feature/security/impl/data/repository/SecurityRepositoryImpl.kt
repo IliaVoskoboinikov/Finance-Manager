@@ -15,9 +15,13 @@ class SecurityRepositoryImpl @Inject constructor(
     private val policy: PinAttemptPolicy
 ) : SecurityRepository {
 
+    // После неудачного commit() кеш уже содержит новую точку отсчёта, а диск — старую.
+    private var restorationPending = false
+
     @Synchronized
     override fun savePin(pin: String) {
         securityLocalDataSource.savePin(PinHasher.hash(pin))
+        restorationPending = false
     }
 
     override fun verifyPin(pin: String): Boolean {
@@ -28,7 +32,7 @@ class SecurityRepositoryImpl @Inject constructor(
     @Synchronized
     override fun unlockUiWithPin(pin: String): PinCheckResult {
         val attempts = readAttempts()
-        val status = status(attempts)
+        val status = policy.uiStatus(attempts)
         if (status.lockedUntilElapsed != null) return PinCheckResult.LockedOut(status)
 
         // На L0/L1 максимальная пауза повторяется, стирание данных не предусмотрено.
@@ -38,34 +42,40 @@ class SecurityRepositoryImpl @Inject constructor(
         val failed = policy.afterFailure(capped)
         // Если запись не удалась, проверять PIN нельзя: иначе перезапуск обнулит штраф.
         return when {
-            !securityLocalDataSource.writePinAttempts(failed) -> PinCheckResult.StorageError
-            !verifyPin(pin) -> PinCheckResult.Wrong(status(failed))
+            !writeAttempts(failed) -> PinCheckResult.StorageError
+            !verifyPin(pin) -> PinCheckResult.Wrong(policy.uiStatus(failed))
             resetUiPinAttempts() -> PinCheckResult.Correct
             else -> PinCheckResult.StorageError
         }
     }
 
     @Synchronized
-    override fun uiPinLockStatus(): PinLockStatus = status(readAttempts())
+    override fun uiPinLockStatus(): PinLockStatus = policy.uiStatus(readAttempts())
 
     private fun readAttempts(): PinAttempts {
         val stored = securityLocalDataSource.readPinAttempts()
         val restored = policy.restore(stored)
-        if (restored != stored) securityLocalDataSource.writePinAttempts(restored)
+        if (restorationPending || restored != stored) {
+            restorationPending = true
+            writeAttempts(restored)
+        }
         return restored
+    }
+
+    private fun writeAttempts(attempts: PinAttempts): Boolean {
+        val saved = securityLocalDataSource.writePinAttempts(attempts)
+        if (saved) restorationPending = false
+        return saved
     }
 
     @Synchronized
     override fun resetUiPinAttempts(): Boolean {
         val previous = securityLocalDataSource.readPinAttempts()
-        if (securityLocalDataSource.writePinAttempts(PinAttempts())) return true
+        if (writeAttempts(PinAttempts())) return true
         // commit() меняет кеш даже при сбое записи. Возвращаем прежний учёт и в память.
-        securityLocalDataSource.writePinAttempts(previous)
+        writeAttempts(previous)
         return false
     }
-
-    private fun status(attempts: PinAttempts) =
-        PinLockStatus(lockedUntilElapsed = policy.lockedUntilElapsed(attempts))
 
     override fun isPinSet(): Boolean {
         return securityLocalDataSource.isPinSet()
@@ -76,5 +86,9 @@ class SecurityRepositoryImpl @Inject constructor(
     @Synchronized
     override fun deletePin() {
         securityLocalDataSource.deletePin()
+        restorationPending = false
     }
 }
+
+private fun PinAttemptPolicy.uiStatus(attempts: PinAttempts) =
+    PinLockStatus(lockedUntilElapsed = lockedUntilElapsed(attempts))

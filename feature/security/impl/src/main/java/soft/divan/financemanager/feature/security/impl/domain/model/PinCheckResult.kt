@@ -8,11 +8,13 @@ import java.time.Instant
  * @property attemptsLeft Ошибок до стирания данных; `null` — стирание не предусмотрено.
  * @property lockedUntil Конец паузы L2 по системному времени.
  * @property lockedUntilElapsed Конец паузы L0/L1 по монотонным часам в миллисекундах.
+ * @property storageError Не удалось сохранить восстановленную паузу.
  */
 data class PinLockStatus(
     val attemptsLeft: Int? = null,
     val lockedUntil: Instant? = null,
-    val lockedUntilElapsed: Long? = null
+    val lockedUntilElapsed: Long? = null,
+    val storageError: Boolean = false
 ) {
     /** Следующая ошибка сотрёт данные. */
     val isLastAttempt: Boolean get() = attemptsLeft == 1

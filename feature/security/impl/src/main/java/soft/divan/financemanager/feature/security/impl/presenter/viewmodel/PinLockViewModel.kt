@@ -65,10 +65,11 @@ class PinLockViewModel @Inject constructor(
             // Замок показывается только при существующих ключах (данные открыты или заперты
             // PIN-ом), поэтому уровень известен сразу
             val pinLevel = observeProtectionLevel().first() == DataProtectionLevel.PIN
+            val status = getPinLockStatus()
             _uiState.update {
                 it.copy(
-                    status = getPinLockStatus(),
-                    error = null,
+                    status = status,
+                    error = if (status.storageError) PinLockError.StorageError else null,
                     dataProtectedByPin = pinLevel,
                     biometricEnabled = !pinLevel || biometrics.observeEnabled().first(),
                     isGuest = getAuthStatus().first() != AuthStatus.AUTHORIZED

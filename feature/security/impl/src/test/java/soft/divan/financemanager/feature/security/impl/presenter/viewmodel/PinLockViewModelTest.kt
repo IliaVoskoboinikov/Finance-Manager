@@ -112,6 +112,18 @@ class PinLockViewModelTest {
     }
 
     @Test
+    fun `storage failure on show allows pin retry`() = runTest {
+        coEvery { getPinLockStatus() } returns PinLockStatus(5, storageError = true)
+        val vm = viewModel()
+        assertThat(vm.uiState.value.error).isEqualTo(PinLockError.StorageError)
+        assertThat(vm.uiState.value.inProgress).isFalse()
+
+        coEvery { unlockWithPin(PIN) } returns PinCheckResult.Correct
+        vm.onPinEntered(PIN)
+        assertThat(vm.events.first()).isEqualTo(PinLockEvent.Unlocked)
+    }
+
+    @Test
     fun `pin storage error allows retry without unlocking`() = runTest {
         coEvery { unlockWithPin(PIN) } returns PinCheckResult.StorageError
         val vm = viewModel(DataProtectionLevel.DEVICE)

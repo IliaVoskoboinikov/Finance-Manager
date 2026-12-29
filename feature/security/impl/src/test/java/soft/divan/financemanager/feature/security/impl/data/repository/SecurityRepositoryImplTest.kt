@@ -153,6 +153,28 @@ class SecurityRepositoryImplTest {
     }
 
     @Test
+    fun `failed restoration is retried even when preferences cache already changed`() {
+        var disk = PinAttempts(5, 30_000L, 600_000L)
+        var memory = disk
+        var writable = false
+        every { dataSource.readPinAttempts() } answers { memory }
+        every { dataSource.writePinAttempts(any()) } answers {
+            memory = firstArg()
+            if (writable) disk = memory
+            writable
+        }
+        elapsed = 30_000L
+        assertThat(repository.uiPinLockStatus().lockedUntilElapsed).isNull()
+        writable = true
+        repository.uiPinLockStatus()
+        memory = disk
+        elapsed = 600_000L
+        val reopened = SecurityRepositoryImpl(dataSource, policy)
+        assertThat(reopened.uiPinLockStatus().lockedUntilElapsed).isNull()
+        assertThat(disk.failures).isEqualTo(5)
+    }
+
+    @Test
     fun `failed biometric reset restores the previous attempt count in memory`() {
         val previous = PinAttempts(5, 30_000L, 0L)
         var stored = previous

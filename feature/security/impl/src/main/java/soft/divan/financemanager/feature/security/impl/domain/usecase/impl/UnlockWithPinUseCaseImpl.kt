@@ -32,6 +32,8 @@ class UnlockWithPinUseCaseImpl @Inject constructor(
 
             PinUnlockResult.KeyLost -> PinCheckResult.KeyLost
 
+            PinUnlockResult.StorageError -> PinCheckResult.StorageError
+
             PinUnlockResult.Wiped -> {
                 // PIN забыт или подбирается — оставлять его замком нового пустого профиля нельзя
                 withContext(ioDispatcher) { securityRepository.deletePin() }
@@ -47,5 +49,6 @@ class UnlockWithPinUseCaseImpl @Inject constructor(
 /** Учёт попыток хранилища ключей → состояние замка для экрана. */
 internal fun PinLockout.toStatus() = PinLockStatus(
     attemptsLeft = attemptsLeft,
-    lockedUntil = lockedUntil
+    lockedUntil = lockedUntil,
+    storageError = storageError
 )

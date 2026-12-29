@@ -113,6 +113,18 @@ class PinUseCasesTest {
     }
 
     @Test
+    fun `pin level reports storage errors on show and entry`() = runTest {
+        val status = GetPinLockStatusUseCaseImpl(protection, localData, securityRepository, io)
+        coEvery { protection.currentLevel() } returns DataProtectionLevel.PIN
+        coEvery { localData.pinLockout() } returns PinLockout(5, storageError = true)
+        coEvery { localData.unlockWithPin(PIN) } returns PinUnlockResult.StorageError
+
+        assertThat(status().storageError).isTrue()
+        assertThat(unlock(PIN)).isEqualTo(PinCheckResult.StorageError)
+        verify { securityRepository wasNot Called }
+    }
+
+    @Test
     fun `lock status reads attempts for each protection level`() = runTest {
         val status = GetPinLockStatusUseCaseImpl(protection, localData, securityRepository, io)
         coEvery { localData.pinLockout() } returns PinLockout(attemptsLeft = 4)

@@ -35,8 +35,10 @@ sealed interface LocalDataState {
  *
  * @property attemptsLeft Сколько ошибок осталось до стирания данных.
  * @property lockedUntil До какого момента ввод запрещён; `null` — вводить можно.
+ * @property storageError Не удалось сохранить восстановленную паузу. Ввод требует повторной записи.
  */
 data class PinLockout(
     val attemptsLeft: Int,
-    val lockedUntil: Instant? = null
+    val lockedUntil: Instant? = null,
+    val storageError: Boolean = false
 )

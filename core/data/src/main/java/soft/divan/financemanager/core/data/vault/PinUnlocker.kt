@@ -1,6 +1,7 @@
 package soft.divan.financemanager.core.data.vault
 
 import android.util.Log
+import java.io.IOException
 import soft.divan.financemanager.core.domain.model.LocalDataState
 import soft.divan.financemanager.core.domain.model.PinLockout
 import soft.divan.financemanager.core.domain.model.PinUnlockResult
@@ -35,13 +36,21 @@ class PinUnlocker @Inject constructor(
     }
 
     /** Сколько попыток осталось и не запрещён ли ввод сейчас. */
-    suspend fun pinLockout(): PinLockout = core.exclusive { lockout(readAttempts()) }
-
-    private suspend fun readAttempts(): PinAttempts {
+    suspend fun pinLockout(): PinLockout = core.exclusive {
         val stored = core.store.readAttempts()
+        val restored = restoreAttempts(stored)
+        if (restored == null) lockout(stored).copy(storageError = true) else lockout(restored)
+    }
+
+    private suspend fun restoreAttempts(stored: PinAttempts): PinAttempts? {
         val restored = policy.restore(stored)
-        if (restored != stored) core.store.writeAttempts(restored)
-        return restored
+        if (restored == stored) return stored
+        return try {
+            core.store.writeAttempts(restored)
+            restored
+        } catch (_: IOException) {
+            null
+        }
     }
 
     private suspend fun checkPin(pin: CharArray): VaultPinResult {
@@ -54,8 +63,10 @@ class PinUnlocker @Inject constructor(
     }
 
     private suspend fun checkAttempts(keyset: Keyset, pin: CharArray): VaultPinResult {
-        val attempts = readAttempts()
+        val attempts = restoreAttempts(core.store.readAttempts())
         return when {
+            attempts == null -> done(PinUnlockResult.StorageError)
+
             // Десятая ошибка паузы не ставит — дальше только стирание
             policy.isExhausted(attempts) -> VaultPinResult.Exhausted
 
