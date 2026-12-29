@@ -24,6 +24,7 @@ import javax.inject.Singleton
 @InstallIn(SingletonComponent::class)
 object DataProviderModule {
 
+    /** Передаёт единый режим установки репозиториям и экрану счёта. */
     @Provides
     @Singleton
     fun provideDemoConfig(@ApplicationContext context: Context): DemoConfig =

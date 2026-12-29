@@ -94,8 +94,10 @@ class AccountRepositoryImplTest {
         val demo = DemoConfig(DemoMode.Public)
         val repo = repository(demo)
         val foreign = account().copy(currencyId = CurrencySymbol.RUB.id)
-        assertThat(repo.create(foreign)).isInstanceOf(DomainResult.Failure::class.java)
-        assertThat(repo.update(foreign)).isInstanceOf(DomainResult.Failure::class.java)
+        coEvery { localDataSource.getByLocalId(foreign.id) } returns entity()
+        val denied = DomainResult.Failure(DomainError.OperationNotAllowed)
+        assertThat(repo.create(foreign)).isEqualTo(denied)
+        assertThat(repo.update(foreign)).isEqualTo(denied)
         coVerify(exactly = 0) { localDataSource.create(any()) }
         coVerify(exactly = 0) { localDataSource.update(any()) }
     }
