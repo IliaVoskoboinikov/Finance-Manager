@@ -76,7 +76,7 @@ How do we test the prohibition? A [Gradle TestKit test][CheckConventionsFunction
 
 Open the [navigation gallery](https://iliavoskoboinikov.github.io/Finance-Manager/), pick a destination and locate its key in the feature's `api` module. The key is serializable so Navigation 3 can restore the back stack. The feature registers the entry in `impl`. The app collects the registrations through Hilt.
 
-To add a feature, follow the [module checklist](../.agents/skills/new-module/SKILL.md), register both modules in [settings](../settings.gradle.kts) and wire them into [app](../app/build.gradle.kts). Add a state-driven screen and a preview. Annotate its destination, edges and preview, run `./gradlew navDump`, inspect the databaseline changes and run `./gradlew navCheck`. A static edge documents an intended transition. Exercise back and process restoration on a device.
+To add a feature, follow the [module checklist](../.agents/skills/new-module/SKILL.md), register both modules in [settings](../settings.gradle.kts) and wire them into [app](../app/build.gradle.kts). Add a state-driven screen and a preview. Annotate its destination, edges and preview, run `./gradlew navDump`, inspect the navigation baseline changes and run `./gradlew navCheck`. A static edge documents an intended transition. Exercise back and process restoration on a device.
 
 Read [module boundaries](modularization.md), [Navigation 3](navigation3.md) and [graph generation](nav-graph.md).
 

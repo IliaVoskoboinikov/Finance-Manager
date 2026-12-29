@@ -183,7 +183,7 @@ Detekt, ktlint, проверку архитектуры Aalekh, проверку
 
 ## Документация
 
-**[Разработка с ChatGPT и Codex](docs/chatgpt.ru.md)** · [English](docs/chatgpt.ru.md)
+**[Разработка с ChatGPT и Codex](docs/chatgpt.ru.md)** · [English](docs/chatgpt.md)
 — как настроить окружение, взять задачу FM, проверить изменения и разобрать PR.
 
 Проектные документы на двух языках — в [`docs/`](docs/README.ru.md). Начать стоит с

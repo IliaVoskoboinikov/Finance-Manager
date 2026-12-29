@@ -28,7 +28,7 @@
   - `soft.divan.hilt` вместе с `soft.divan.core` при использовании Hilt.
   - Остальные (`soft.divan.android.base`, `.firebase`, `.module.graph`, `.check.conventions`, `.ruler`, `.dependency.guard`, `.build.time.tracker`) подключают сами плагины.
   - Исключение — `:lint` с `java-library`, Kotlin JVM и `com.android.lint`.
-- В `README.md` и `README.ru.md` каждого модуля опиши назначение и зависимости.
+- В `README.md` (в `app` — `README.MD`) и `README.ru.md` каждого модуля опиши назначение и зависимости.
 
 ## Создание модуля
 

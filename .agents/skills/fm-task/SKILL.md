@@ -14,7 +14,7 @@ skill only fixes the order. The argument is `FM-N`, an issue number or a card li
 
 Follow «Take a task» in `.agents/skills/board/SKILL.md`: read the issue (stop on `needs-decision`, name
 what blocks a `blocked` one), check the digest, move the card to In Progress. Its
-«Готово, когда» or «Критерии приёмки» section is the acceptance criteria for everything below.
+Use the “Acceptance criteria”, «Готово, когда» or «Критерии приёмки» section to determine when the task is complete.
 
 Where the app can rename sessions, name this one `FM-N <snake_case_name>` — the branch name
 without `feature/FM-N-`.

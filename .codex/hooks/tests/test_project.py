@@ -56,6 +56,22 @@ class ProjectFiles(unittest.TestCase):
                         self.assertIn(f"]({relative})", text)
         self.assertEqual(expected, translations)
 
+    def test_readme_localization(self):
+        screenshots = {}
+        for language, readme, label, guide in (
+            ("en", "README.md", "Русский", "docs/chatgpt.ru.md"),
+            ("ru", "README.ru.md", "English", "docs/chatgpt.md"),
+        ):
+            text = self.files[Path(readme)]
+            self.assertIn(f"[{label}]({guide})", text)
+            paths = re.findall(r'<img src="(docs/screens/[^"]+)"', text)
+            self.assertTrue(paths, readme)
+            for path in paths:
+                self.assertEqual(Path(path).parent, Path("docs/screens") / language)
+                self.assertTrue((ROOT / path).is_file(), path)
+            screenshots[language] = [Path(path).name for path in paths]
+        self.assertEqual(screenshots["en"], screenshots["ru"])
+
     def test_relative_markdown_links(self):
         for path, text in self.files.items():
             source = ROOT / path

@@ -28,7 +28,7 @@
     *   The rest (`soft.divan.android.base`, `.firebase`, `.module.graph`, `.check.conventions`, `.ruler`,
         `.dependency.guard`, `.build.time.tracker`) are applied internally by the plugins above — not by modules directly.
     *   Exception: `:lint` (custom lint checks) uses plain `java-library` + Kotlin JVM + `com.android.lint`.
-*   **Module README:** Every module MUST contain `README.md` and `README.ru.md` describing its purpose and dependencies.
+*   **Module README:** Every module MUST contain `README.md` (`README.MD` in `app`) and `README.ru.md` describing its purpose and dependencies.
 
 ## Creating New Modules
 1.  Define purpose and check for existing modules that might fit.

@@ -2,7 +2,7 @@
 
 **English** · [Русский](modules.ru.md)
 
-Each module has an English `README.md` and a Russian `README.ru.md` describing responsibilities and dependencies. See [modularization](./modularization.md) for the rationale.
+Each module has an English `README.md` (`README.MD` in `app`) and a Russian `README.ru.md` describing responsibilities and dependencies. See [modularization](./modularization.md) for the rationale.
 
 ## Application
 
