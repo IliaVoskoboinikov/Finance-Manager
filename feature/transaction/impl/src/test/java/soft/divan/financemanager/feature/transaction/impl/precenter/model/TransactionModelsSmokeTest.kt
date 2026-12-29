@@ -13,6 +13,7 @@ class TransactionModelsSmokeTest {
         val actions = TransactionActions(
             onNavigateBack = { calls++ },
             onSave = { calls++ },
+            onConfirmCurrency = { calls++ },
             onAmountChange = { calls++ },
             onCommentChange = { calls++ },
             onDateChange = { calls++ },
@@ -26,6 +27,7 @@ class TransactionModelsSmokeTest {
 
         actions.onNavigateBack()
         actions.onSave()
+        actions.onConfirmCurrency("EUR")
         actions.onAmountChange("1")
         actions.onCommentChange("c")
         actions.onDateChange(LocalDate.now())
@@ -36,7 +38,7 @@ class TransactionModelsSmokeTest {
         actions.onRetry()
         actions.onCreateAccount()
 
-        assertThat(calls).isEqualTo(11)
+        assertThat(calls).isEqualTo(12)
     }
 
     @Test

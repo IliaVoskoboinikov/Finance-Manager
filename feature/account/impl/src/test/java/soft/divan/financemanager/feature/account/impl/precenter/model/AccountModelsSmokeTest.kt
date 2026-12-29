@@ -14,7 +14,9 @@ class AccountModelsSmokeTest {
             onUpdateBalance = { calls++ },
             onUpdateCurrency = { calls++ },
             onSave = { calls++ },
-            onDelete = { calls++ }
+            onConfirmCurrency = { calls++ },
+            onDelete = { calls++ },
+            onRetry = { calls++ }
         )
 
         actions.onNavigateBack()
@@ -22,9 +24,11 @@ class AccountModelsSmokeTest {
         actions.onUpdateBalance("1")
         actions.onUpdateCurrency("rub")
         actions.onSave()
+        actions.onConfirmCurrency("EUR")
         actions.onDelete()
+        actions.onRetry()
 
-        assertThat(calls).isEqualTo(6)
+        assertThat(calls).isEqualTo(8)
     }
 
     @Test

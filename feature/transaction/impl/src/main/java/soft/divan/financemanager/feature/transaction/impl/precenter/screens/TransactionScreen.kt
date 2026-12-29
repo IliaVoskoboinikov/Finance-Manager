@@ -73,6 +73,7 @@ import soft.divan.financemanager.feature.transaction.impl.precenter.model.mockTr
 import soft.divan.financemanager.feature.transaction.impl.precenter.model.mockTransactionUiStateSuccess
 import soft.divan.financemanager.feature.transaction.impl.precenter.viewModel.TransactionViewModel
 import soft.divan.financemanager.uikit.components.ContentTextListItem
+import soft.divan.financemanager.uikit.components.MoneyCurrencyNotice
 import soft.divan.financemanager.uikit.components.DeleteButton
 import soft.divan.financemanager.uikit.components.DeleteDialog
 import soft.divan.financemanager.uikit.components.ErrorContent
@@ -102,6 +103,7 @@ private fun TransactionScreenPreview() {
             actions = TransactionActions(
                 onNavigateBack = { },
                 onSave = { },
+                onConfirmCurrency = { },
                 onAmountChange = { },
                 onCommentChange = { },
                 onDateChange = { },
@@ -202,7 +204,8 @@ fun TransactionScreen(
     val resources = LocalResources.current
     val currentOnNavigateBack by rememberUpdatedState(onNavigateBack)
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(viewModel) {
+        viewModel.load()
         viewModel.eventFlow.collect { event ->
             when (event) {
                 is TransactionEvent.TransactionDeleted -> currentOnNavigateBack()
@@ -225,6 +228,7 @@ fun TransactionScreen(
         actions = TransactionActions(
             onNavigateBack = onNavigateBack,
             onSave = viewModel::save,
+            onConfirmCurrency = viewModel::confirmCurrencyChange,
             onAmountChange = viewModel::onAmountInputChanged,
             onCommentChange = viewModel::updateComment,
             onDateChange = viewModel::updateDate,
@@ -252,7 +256,7 @@ fun TransactionContent(
         topBar = {
             TopBarTransaction(
                 isIncome = isIncome,
-                isSaveEnabled = uiState is TransactionUiState.Success,
+                isSaveEnabled = (uiState as? TransactionUiState.Success)?.isSaveEnabled == true,
                 onNavigateBack = actions.onNavigateBack,
                 onSave = actions.onSave
             )
@@ -381,14 +385,15 @@ fun TransactionForm(
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
     ) {
-        Account(uiState = uiState, onClick = { isShowAccountsSheet = true })
-        FMDriver()
-        Category(
-            category = uiState.transaction.category.emoji + " " + uiState.transaction.category.name,
-            onClick = { isShowCategorySheet = true }
+        Account(
+            uiState = uiState,
+            onShowAccounts = { isShowAccountsSheet = true },
+            onCreateAccount = actions.onCreateAccount
         )
         FMDriver()
-        Amount(amount = uiState.transaction.amount, onAmountChange = actions.onAmountChange)
+        Category(uiState, onClick = { isShowCategorySheet = true })
+        FMDriver()
+        Amount(uiState, actions)
         FMDriver()
         TransactionDateTime(
             transactionDate = uiState.transaction.transactionDate,
@@ -527,8 +532,10 @@ private fun ShowDeleteDialog(isVisible: Boolean, onDismiss: () -> Unit, onDelete
 @Composable
 private fun Account(
     uiState: TransactionUiState.Success,
-    onClick: () -> Unit
+    onShowAccounts: () -> Unit,
+    onCreateAccount: () -> Unit
 ) {
+    val onClick = if (uiState.accounts.any { !it.archived }) onShowAccounts else onCreateAccount
     ListItem(
         modifier = Modifier
             .height(70.dp)
@@ -539,7 +546,7 @@ private fun Account(
             val selectedAccount =
                 uiState.accounts.find { it.id == uiState.transaction.accountId }
             val accountName = when {
-                selectedAccount == null -> ""
+                selectedAccount == null -> stringResource(R.string.select_account)
 
                 selectedAccount.archived ->
                     selectedAccount.name + stringResource(R.string.archived_account_suffix)
@@ -560,9 +567,11 @@ private fun Account(
 
 @Composable
 private fun Category(
-    category: String,
+    uiState: TransactionUiState.Success,
     onClick: () -> Unit
 ) {
+    val category = uiState.categories.firstOrNull { it.id == uiState.transaction.category.id }
+        ?.let { "${it.emoji} ${it.name}" } ?: stringResource(R.string.select_category)
     ListItem(
         modifier = Modifier
             .height(70.dp)
@@ -702,21 +711,37 @@ private fun CategorySheetContent(
 
 @Composable
 private fun Amount(
-    amount: String,
-    onAmountChange: (String) -> Unit
+    uiState: TransactionUiState.Success,
+    actions: TransactionActions
 ) {
+    val amount = uiState.transaction.amount
+    val target = uiState.transaction.currencyId
+    val currencyId = uiState.moneyCurrencyId ?: target
     ListItem(
         modifier = Modifier
             .height(70.dp)
             .fillMaxWidth(),
-        content = { ContentTextListItem(stringResource(R.string.sum)) },
+        content = {
+            val currency = CurrencySymbol.getById(currencyId)?.code ?: currencyId
+            ContentTextListItem("${stringResource(R.string.sum)} $currency".trimEnd())
+        },
         trail = {
             AmountTextField(
                 value = amount,
-                onValueChange = onAmountChange
+                onValueChange = actions.onAmountChange
             )
         }
     )
+    uiState.currencyChangeFrom?.let { from ->
+        if (target.isNotEmpty()) {
+            MoneyCurrencyNotice(
+                from = CurrencySymbol.getById(from)?.code ?: from,
+                to = CurrencySymbol.getById(target)?.code ?: target,
+                value = amount,
+                onConfirm = { actions.onConfirmCurrency(target) }
+            )
+        }
+    }
 }
 
 @Composable

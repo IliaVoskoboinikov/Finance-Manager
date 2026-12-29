@@ -322,6 +322,28 @@ class RoomDatabaseHolderTest {
     }
 
     @Test
+    fun `captured generation survives independent calls but refuses a new database`() = holderTest {
+        holder.open(key())
+        val captured = holder.captureDataGeneration()
+        captured.bindToCurrentData { holder.withDatabase { } }
+
+        holder.close()
+        holder.open(key())
+        captured.bindToCurrentData { holder.withDatabase { } }
+
+        holder.wipe()
+        holder.open(key())
+        val error = runCatching {
+            captured.bindToCurrentData {
+                holder.withDatabase { it.currencyDao().insertCurrencies(listOf(RUB)) }
+            }
+        }.exceptionOrNull()
+
+        assertThat(error).isInstanceOf(StaleDataException::class.java)
+        assertThat(holder.withDatabase { it.currencyDao().getCurrencyById("rub") }).isNull()
+    }
+
+    @Test
     fun `locking and unlocking keep the binding`() = holderTest {
         holder.open(key())
 
@@ -387,12 +409,22 @@ class RoomDatabaseHolderTest {
         runCurrent()
         assertThat(wiping.isCompleted).isFalse()
 
+        val nextGeneration = holder.captureDataGeneration()
+        val lockedError = runCatching {
+            nextGeneration.bindToCurrentData { holder.withDatabase { } }
+        }.exceptionOrNull()
+        assertThat(lockedError).isInstanceOf(DatabaseLockedException::class.java)
+
         release.complete(Unit)
 
         // Запись дошла до старой базы, и стирание её уничтожило
         assertThat(bound.await()).isNotNull()
         wiping.join()
         assertThat(files.exists()).isFalse()
+        holder.open(key())
+        nextGeneration.bindToCurrentData {
+            assertThat(holder.withDatabase { it.currencyDao().getCurrencyById("rub") }).isNull()
+        }
     }
 
     @Test

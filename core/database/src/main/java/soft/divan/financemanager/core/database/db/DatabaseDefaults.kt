@@ -19,6 +19,7 @@ typealias DatabaseBuilder = RoomDatabase.Builder<FinanceManagerDatabase>
  */
 fun DatabaseBuilder.withAppDefaults(): DatabaseBuilder = apply {
     addCallback(SeedDatabaseCallback())
+    addMigrations(FormDraftMigration, DraftMoneyCurrencyMigration)
 }
 
 /**

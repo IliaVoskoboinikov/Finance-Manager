@@ -9,11 +9,13 @@ import androidx.room.TypeConverters
 import soft.divan.financemanager.core.database.dao.AccountDao
 import soft.divan.financemanager.core.database.dao.CategoryDao
 import soft.divan.financemanager.core.database.dao.CurrencyDao
+import soft.divan.financemanager.core.database.dao.FormDraftDao
 import soft.divan.financemanager.core.database.dao.OutboxDao
 import soft.divan.financemanager.core.database.dao.TransactionDao
 import soft.divan.financemanager.core.database.entity.AccountEntity
 import soft.divan.financemanager.core.database.entity.CategoryEntity
 import soft.divan.financemanager.core.database.entity.CurrencyEntity
+import soft.divan.financemanager.core.database.entity.FormDraftEntity
 import soft.divan.financemanager.core.database.entity.OutboxEntryEntity
 import soft.divan.financemanager.core.database.entity.TransactionEntity
 import soft.divan.financemanager.core.database.util.Converters
@@ -24,7 +26,8 @@ import soft.divan.financemanager.core.database.util.Converters
         CategoryEntity::class,
         AccountEntity::class,
         CurrencyEntity::class,
-        OutboxEntryEntity::class
+        OutboxEntryEntity::class,
+        FormDraftEntity::class
     ],
     // Версия 5: добавлена таблица outbox (очередь исходящих операций).
     // Версия 6: в outbox добавлен targetServerId — адрес ресурса для PUT/DELETE.
@@ -35,7 +38,9 @@ import soft.divan.financemanager.core.database.util.Converters
     autoMigrations = [
         AutoMigration(from = 9, to = 10, spec = RemoveCopiedAccountId::class)
     ],
-    version = 10,
+    // Версия 11: добавлена таблица form_drafts для черновиков форм.
+    // Версия 12: валюта денежного ввода хранится отдельно от валюты счёта.
+    version = 12,
     exportSchema = true
 )
 @TypeConverters(Converters::class)
@@ -45,6 +50,9 @@ abstract class FinanceManagerDatabase : RoomDatabase() {
     abstract fun accountDao(): AccountDao
     abstract fun currencyDao(): CurrencyDao
     abstract fun outboxDao(): OutboxDao
+
+    /** Доступ к локальным черновикам форм. */
+    abstract fun formDraftDao(): FormDraftDao
 }
 
 /** Связь со счётом сохраняется через accountLocalId, серверный id читается из account. */

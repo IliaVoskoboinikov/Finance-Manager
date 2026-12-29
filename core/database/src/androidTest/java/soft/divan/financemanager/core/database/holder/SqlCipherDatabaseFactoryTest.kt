@@ -198,11 +198,16 @@ class SqlCipherDatabaseFactoryTest {
     private fun verifyMigratedRecords(payload: String) {
         val reopened = factory.open(key(1))
         try {
+            val database = reopened.database.openHelper.readableDatabase
+            database.query("SELECT moneyCurrencyId FROM form_drafts").use { drafts ->
+                assertEquals(0, drafts.count)
+            }
+
             val query = "SELECT a.balance, t.amount, o.sequenceNo, o.idempotencyKey, o.attemptCount, " +
                 "o.payload, o.status, o.dependencyKey, o.formerDependencyKey, o.targetServerId " +
                 "FROM account a JOIN transactions t ON a.localId = t.accountLocalId " +
                 "JOIN outbox o ON t.localId = o.entityLocalId WHERE a.serverId = 's1'"
-            reopened.database.openHelper.readableDatabase.query(query).use { rows ->
+            database.query(query).use { rows ->
                 assertEquals(1, rows.count)
                 assertTrue(rows.moveToFirst())
                 assertEquals("12.30", rows.getString(0))

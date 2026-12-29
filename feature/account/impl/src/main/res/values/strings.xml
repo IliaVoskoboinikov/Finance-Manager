@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="error_save_draft">Couldn’t save the draft</string>
     <string name="create_account">Creating an invoice</string>
     <string name="edit_account">Change account</string>
     <string name="currency">Currency</string>
@@ -16,4 +17,5 @@
     <string name="archive_account_title">Archive account?</string>
     <string name="archive_account_message">The account has transactions, so it will be archived: hidden from lists, but its transactions stay in history.</string>
     <string name="archive">Archive</string>
+    <string name="error_account_changed">Account updated. Check the balance and currency before saving again.</string>
 </resources>

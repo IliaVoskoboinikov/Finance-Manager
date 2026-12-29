@@ -16,8 +16,13 @@ sealed interface AccountUiState {
          * не используется.
          */
         val hasTransactions: Boolean = false,
-        val currencyEditable: Boolean = true
-    ) : AccountUiState
+        val currencyEditable: Boolean = true,
+        val moneyCurrencyId: String? = null
+    ) : AccountUiState {
+        /** Валюта, в которой был введён баланс, если она отличается от текущей. */
+        val currencyChangeFrom: String?
+            get() = moneyCurrencyId?.takeIf { it != account.currencyId }
+    }
 
     data class Error(@field:StringRes val message: Int) : AccountUiState
 }
