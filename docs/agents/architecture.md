@@ -13,72 +13,78 @@
 *   **Domain (`core:domain`):** Pure Kotlin. Contains Entities, UseCases, and Repository interfaces. No dependencies on Android or Data layers.
 *   **Data (`core:data`, `core:database`, `core:network`):** Implements Repository interfaces. Handles DTO→Entity→Domain mapping.
 
-## Эталон ViewModel для MVVM/UDF
+## ViewModel reference pattern for MVVM/UDF
 
-### Контракт экрана
+### Screen contract
 
-*   **Состояние.** Опиши неизменяемый `UiState` через `sealed interface` или `sealed class`.
-    ViewModel публикует `val uiState: StateFlow<UiState>`. Если нужен `MutableStateFlow`,
-    оставь его приватным и открой только `asStateFlow()`. [Экран Compose](compose.md) собирает
-    состояние через `collectAsStateWithLifecycle()` и передаёт в контент значения и обработчики.
-*   **Действия.** Изменение фильтра и повтор загрузки направляй в методы ViewModel.
-    Для прямых переходов по нажатию передавай в контент callbacks из регистрации экрана.
-    Вызовы `Navigator` остаются в `FeatureImpl`.
-*   **Аргументы.** Объяви поля в сериализуемом [NavKey](navigation.md) модуля `:api`.
-    Из `entry` передай их экрану, оттуда вызови `hiltViewModel<VM, VM.Factory> { it.create(...) }`.
-    Для [Hilt](di.md) укажи `@HiltViewModel(assistedFactory = VM.Factory::class)`,
-    `@AssistedFactory` и аргументы `@Assisted` в конструкторе `@AssistedInject`.
-    В `SavedStateHandle` аргументов Navigation 3 нет.
-*   **Одноразовые эффекты.** Для некритичного сообщения, например Snackbar, подойдёт
-    приватный `Channel<Effect>(Channel.BUFFERED)` с публичным `receiveAsFlow()`.
-    При смене жизненного цикла экран может получить эффект и прекратить обработку до показа.
-    Если результат нельзя потерять, храни его в сохраняемом состоянии и очищай только
-    после явного подтверждения обработки от экрана.
+*   **State.** Model immutable `UiState` as a sealed interface or sealed class.
+    Expose `val uiState: StateFlow<UiState>`. Keep any `MutableStateFlow` private and
+    expose its read-only view with `asStateFlow()`. The [Compose screen](compose.md)
+    collects state with `collectAsStateWithLifecycle()` and passes values and callbacks
+    to the content composable.
+*   **Actions.** Route filter changes and retries to ViewModel methods. For taps that
+    navigate directly, pass callbacks from the screen registration to the content.
+    Keep calls to `Navigator` in `FeatureImpl`.
+*   **Arguments.** Declare arguments on a serializable [NavKey](navigation.md) in the
+    `:api` module. Pass them from the `entry` to the screen, where
+    `hiltViewModel<VM, VM.Factory> { it.create(...) }` creates the ViewModel.
+    Use [Hilt](di.md) with `@HiltViewModel(assistedFactory = VM.Factory::class)`,
+    an `@AssistedFactory` and `@Assisted` parameters in the `@AssistedInject` constructor.
+    Navigation 3 does not populate `SavedStateHandle` with these arguments.
+*   **One-off effects.** For a noncritical message such as a snackbar, use a private
+    `Channel<Effect>(Channel.BUFFERED)` and expose the flow returned by `receiveAsFlow()`.
+    A lifecycle change can interrupt the screen after it receives an effect but before
+    it displays the message. Keep critical results in restorable state until the screen
+    explicitly acknowledges handling them.
 
-### Загрузка, повтор и срок подписки
+### Loading, retries and subscription lifetime
 
-Начни с `Loading`. В ViewModel разбери [DomainResult](../domain-result.md) через `fold`.
-Для списка преобразуй успешный ответ с данными в `Success` с UI-моделями, пустой — в
-`EmptyData`, а `Failure` — в `Error` с сообщением для экрана. Отображай сообщение из состояния.
+Start in `Loading`. In the ViewModel, use `fold` to map a [DomainResult](../domain-result.md)
+to screen state. For lists, map a nonempty result to `Success` with UI models, an empty
+result to `EmptyData`, and a `Failure` to `Error`. Display the error message from the state.
 
-Объедини параметры и отдельный сигнал повтора через `combine`. Присваивание прежнего значения
-в `StateFlow` не вызовет повторную загрузку. При изменении параметров или сигнале повтора
-`flatMapLatest` отменит предыдущее наблюдение и запустит новое с текущими параметрами.
-Если нужен `Loading` на каждый запрос, добавь `onStart` к внутреннему потоку в `flatMapLatest`.
+Use `combine` to join the request parameters with a separate retry signal. Assigning the
+same value to a `StateFlow` does not trigger a reload. When a parameter changes or the user
+retries, `flatMapLatest` cancels the previous subscription and starts a new one with the
+current parameters. To emit `Loading` on every request, put `onStart` on the inner flow
+inside `flatMapLatest`.
 
-Для [потока](coroutines.md), который нужен только пока экран наблюдает данные, рекомендуем
+For a [flow](coroutines.md) needed only while the screen observes it, use
 `stateIn(viewModelScope, SharingStarted.WhileSubscribed(DEFAULT_STOP_TIMEOUT_MS), UiState.Loading)`.
-Первый подписчик запускает сбор данных. После ухода последнего сбор остановится по истечении
-тайм-аута. Записи и другие операции, которые должны завершиться без подписчиков, запускай
-независимо от сбора `uiState`. В [тесте](testing.md) для `WhileSubscribed` запусти отдельную
-корутину с `collect` и отмени её в конце. Чтение `uiState.value` само по себе сбор не запускает.
+The first subscriber starts upstream collection. After the last subscriber leaves,
+collection stops once the timeout expires. Run writes and other work that must finish
+without subscribers independently of `uiState` collection. In a [test](testing.md) using
+`WhileSubscribed`, launch a collector in a separate coroutine and cancel it at the end.
+Reading `uiState.value` alone does not start collection.
 
-### Как сейчас работает [HistoryViewModel][history-vm]
+### How [HistoryViewModel][history-vm] works today
 
-1.  [HistoryFeatureImpl][history-feature] регистрирует `entry<HistoryKey>` и передаёт
-    `isIncome` из [HistoryKey][history-key] в [HistoryScreen][history-screen]. Экран вызывает
-    `factory.create(isIncome = isIncome)`. ViewModel передаёт этот флаг вместе с `Period`
-    в `GetTransactionsByPeriodUseCase` (`true` для доходов, `false` для расходов).
-2.  В `init` метод `observeDateChanges()` запускает наблюдение через `launchIn(viewModelScope)`.
-    Оно продолжается и без подписчиков экрана. Здесь нет `WhileSubscribed`. Даты хранятся
-    отдельно от [HistoryUiState][history-state]. Экран собирает три потока через
-    `collectAsStateWithLifecycle()` — `uiState`, `startDate` и `endDate`.
-3.  Начальный период охватывает дни с первого числа текущего месяца по сегодня.
-    Через [HistoryActions][history-actions] экран связывает выбор дат с `updateStartDate`
-    и `updateEndDate`, а `onRetry` из `Error` и `EmptyData` — с `reloadData()`.
-    Повтор увеличивает `_reloadTrigger`, сохраняя даты. В обоих случаях `combine` передаёт
-    пару дат в `flatMapLatest`. Внешний `onStart` стоит перед `flatMapLatest`, поэтому
-    `Loading` выставляется при старте наблюдения. При смене дат и повторе до нового
-    результата остаётся предыдущее состояние.
-4.  При успехе пустой исходный список даёт `EmptyData`, непустой — `Success`.
-    `GetSumTransactionsUseCase` считает сумму по исходному списку. В отображаемый список
-    попадают только операции с известной категорией. При ошибке ViewModel передаёт
-    `Error(R.string.error_loading)`, но экран сейчас показывает `R.string.error_unknown`.
-5.  Переходы к операции, анализу и назад выполняются через callbacks из `HistoryFeatureImpl`.
-    Потока одноразовых эффектов у этой ViewModel нет.
+1.  [HistoryFeatureImpl][history-feature] registers `entry<HistoryKey>` and passes
+    `isIncome` from [HistoryKey][history-key] to [HistoryScreen][history-screen].
+    The screen calls `factory.create(isIncome = isIncome)`. The ViewModel passes this
+    flag (`true` for income, `false` for expenses) and a `Period` to `GetTransactionsByPeriodUseCase`.
+2.  In `init`, `observeDateChanges()` starts collection with `launchIn(viewModelScope)`.
+    Collection continues without screen subscribers because this implementation does
+    not use `WhileSubscribed`. The ViewModel stores dates separately from
+    [HistoryUiState][history-state]. The screen collects `uiState`, `startDate` and
+    `endDate` with `collectAsStateWithLifecycle()`.
+3.  The initial period runs from the first day of the current month through today.
+    [HistoryActions][history-actions] connects date selection to `updateStartDate`
+    and `updateEndDate`, and links `onRetry` in both `Error` and `EmptyData` to
+    `reloadData()`. A retry increments `_reloadTrigger` without changing the dates.
+    Both paths send the date pair through `combine` to `flatMapLatest`. The outer
+    `onStart` precedes `flatMapLatest`, so it sets `Loading` only when collection
+    starts. On date changes and retries, the previous state remains visible until
+    the next result arrives.
+4.  On success, an empty source list yields `EmptyData` and a nonempty list yields
+    `Success`. `GetSumTransactionsUseCase` totals the original list. The screen lists
+    only transactions with a known category. On failure, the ViewModel emits
+    `Error(R.string.error_loading)`, but the screen currently displays `R.string.error_unknown`.
+5.  Callbacks from `HistoryFeatureImpl` handle navigation to a transaction, to analysis
+    and back. This ViewModel exposes no one-off effect flow.
 
-[HistoryViewModelTest][history-tests] проверяет список и сумму, пропуск неизвестной категории,
-`EmptyData`, `Error`, передачу `isIncome` и сохранение выбранных дат при повторе.
+[HistoryViewModelTest][history-tests] covers list mapping, totals, transactions with
+unknown categories, `EmptyData`, `Error`, forwarding `isIncome` and retaining dates on retry.
 
 [history-vm]: ../../feature/history/impl/src/main/java/soft/divan/financemanager/feature/history/impl/precenter/viewModel/HistoryViewModel.kt
 [history-feature]: ../../feature/history/impl/src/main/java/soft/divan/financemanager/feature/history/impl/navigation/HistoryFeatureImpl.kt
