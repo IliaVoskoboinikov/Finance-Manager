@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.Flow
 import soft.divan.financemanager.core.database.entity.TransactionEntity
 
 @Dao
+@Suppress("TooManyFunctions") // Для проверки наличия операций нужен отдельный запрос без загрузки строк
 interface TransactionDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -57,6 +58,13 @@ interface TransactionDao {
         "SELECT * FROM transactions WHERE accountLocalId = :accountId ORDER BY transactionDate DESC"
     )
     suspend fun getByAccountId(accountId: String): List<TransactionEntity>
+
+    /**
+     * Проверяет наличие операций счёта [accountId] без загрузки списка.
+     * Учитывает и `PENDING_DELETE`, пока операция ещё может храниться на сервере.
+     */
+    @Query("SELECT EXISTS(SELECT 1 FROM transactions WHERE accountLocalId = :accountId)")
+    suspend fun hasTransactions(accountId: String): Boolean
 
     @Query("SELECT * FROM transactions WHERE syncStatus != 'SYNCED'")
     suspend fun getPendingSync(): List<TransactionEntity>

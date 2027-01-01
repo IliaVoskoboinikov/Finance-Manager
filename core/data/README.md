@@ -11,6 +11,11 @@ last-write-wins), очередь исходящих операций и тран
 `safeApiCall` и `safeDbCall` пробрасывают `CancellationException` без записи в `ErrorLogger`.
 Обработка остальных исключений и их преобразование в доменные ошибки сохраняются.
 
+`TransactionRepositoryImpl.hasTransactions` и `AccountRepositoryImpl.delete` используют одну
+проверку `TransactionLocalDataSource.hasTransactions`. Так предупреждение об архивации и
+удаление счёта одинаково учитывают операции в `PENDING_DELETE`. При ошибке проверки
+`safeDbCall` возвращает `DomainResult.Failure`, счёт и очередь исходящих операций не меняются.
+
 ## Направления синхронизации
 
 Два направления разделены: **с сервера** — sync-менеджеры (`sync/`), **на сервер** — очередь

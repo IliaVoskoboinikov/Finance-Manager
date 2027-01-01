@@ -6,6 +6,7 @@ import soft.divan.financemanager.core.database.entity.TransactionEntity
 import soft.divan.financemanager.core.database.holder.DatabaseHolder
 import javax.inject.Inject
 
+@Suppress("TooManyFunctions") // Реализует все методы TransactionLocalDataSource через DatabaseHolder
 class TransactionLocalDataSourceImpl @Inject constructor(
     private val holder: DatabaseHolder
 ) : TransactionLocalDataSource {
@@ -32,6 +33,9 @@ class TransactionLocalDataSourceImpl @Inject constructor(
 
     override suspend fun getByAccountId(accountId: String): List<TransactionEntity> =
         holder.withDatabase { it.transactionDao().getByAccountId(accountId) }
+
+    override suspend fun hasTransactions(accountId: String): Boolean =
+        holder.withDatabase { it.transactionDao().hasTransactions(accountId) }
 
     override suspend fun getPendingSync(): List<TransactionEntity> =
         holder.withDatabase { it.transactionDao().getPendingSync() }

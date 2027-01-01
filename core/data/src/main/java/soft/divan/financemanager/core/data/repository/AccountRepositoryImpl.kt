@@ -265,7 +265,7 @@ class AccountRepositoryImpl @Inject constructor(
         val accountEntity = (localResult as DomainResult.Success).data
 
         val hasTransactions = safeDbCall(errorLogger) {
-            transactionLocalDataSource.getByAccountId(id).isNotEmpty()
+            transactionLocalDataSource.hasTransactions(id)
         }
         if (hasTransactions is DomainResult.Failure) return hasTransactions
 

@@ -823,29 +823,32 @@ class TransactionRepositoryImplTest : TransactionRepositoryFixture() {
 
     @Test
     fun `hasTransactions returns true when account has operations`() = runTest {
-        coEvery { localDataSource.getByAccountId("local-a1") } returns listOf(entity())
+        coEvery { localDataSource.hasTransactions("local-a1") } returns true
 
         val result = repository.hasTransactions("local-a1")
 
         assertThat(result).isEqualTo(DomainResult.Success(true))
+        coVerify(exactly = 0) { localDataSource.getByAccountId(any()) }
     }
 
     @Test
     fun `hasTransactions returns false when account has no operations`() = runTest {
-        coEvery { localDataSource.getByAccountId("local-a1") } returns emptyList()
+        coEvery { localDataSource.hasTransactions("local-a1") } returns false
 
         val result = repository.hasTransactions("local-a1")
 
         assertThat(result).isEqualTo(DomainResult.Success(false))
+        coVerify(exactly = 0) { localDataSource.getByAccountId(any()) }
     }
 
     @Test
     fun `hasTransactions returns Failure when local query throws`() = runTest {
         val boom = IllegalStateException("db")
-        coEvery { localDataSource.getByAccountId("local-a1") } throws boom
+        coEvery { localDataSource.hasTransactions("local-a1") } throws boom
 
         val result = repository.hasTransactions("local-a1")
 
         assertThat(result).isEqualTo(DomainResult.Failure(DomainError.Unknown(boom)))
+        coVerify(exactly = 0) { localDataSource.getByAccountId(any()) }
     }
 }

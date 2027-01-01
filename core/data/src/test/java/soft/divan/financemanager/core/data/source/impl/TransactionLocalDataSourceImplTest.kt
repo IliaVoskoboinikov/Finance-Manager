@@ -108,6 +108,30 @@ class TransactionLocalDataSourceImplTest {
     }
 
     @Test
+    fun `hasTransactions returns the dao result for each account without loading rows`() = runTest {
+        coEvery { dao.hasTransactions("local-a1") } returns true
+        coEvery { dao.hasTransactions("local-a2") } returns false
+
+        assertThat(dataSource.hasTransactions("local-a1")).isTrue()
+        assertThat(dataSource.hasTransactions("local-a2")).isFalse()
+
+        coVerify(exactly = 1) { dao.hasTransactions("local-a1") }
+        coVerify(exactly = 1) { dao.hasTransactions("local-a2") }
+        coVerify(exactly = 0) { dao.getByAccountId(any()) }
+    }
+
+    @Test
+    fun `hasTransactions propagates dao failure without loading rows`() = runTest {
+        val boom = IllegalStateException("db")
+        coEvery { dao.hasTransactions("local-a1") } throws boom
+
+        val result = runCatching { dataSource.hasTransactions("local-a1") }
+
+        assertThat(result.exceptionOrNull()).isSameAs(boom)
+        coVerify(exactly = 0) { dao.getByAccountId(any()) }
+    }
+
+    @Test
     fun `getPendingSync delegates to dao`() = runTest {
         coEvery { dao.getPendingSync() } returns listOf(entity)
 
