@@ -3,6 +3,7 @@ package soft.divan.financemanager.core.data.repository
 import soft.divan.financemanager.core.domain.model.DemoMode
 import soft.divan.financemanager.core.domain.model.DemoConfig
 import soft.divan.financemanager.core.domain.model.CurrencySymbol
+import io.mockk.Called
 import io.mockk.coEvery
 import soft.divan.financemanager.core.data.mapper.toDomain
 import io.mockk.coVerify
@@ -26,7 +27,6 @@ import soft.divan.financemanager.core.data.source.OutboxLocalDataSource
 import soft.divan.financemanager.core.data.source.TransactionLocalDataSource
 import soft.divan.financemanager.core.data.sync.AccountSyncManager
 import soft.divan.financemanager.core.database.entity.AccountEntity
-import soft.divan.financemanager.core.database.entity.TransactionEntity
 import soft.divan.financemanager.core.database.model.OutboxEntityType
 import soft.divan.financemanager.core.database.model.OutboxOperation
 import soft.divan.financemanager.core.database.model.SyncStatus
@@ -564,7 +564,7 @@ class AccountRepositoryImplTest {
     fun `delete without transactions keeps status and marks PENDING_DELETE`() = runTest {
         val local = entity(serverId = "server-1")
         coEvery { localDataSource.getByLocalId("local-1") } returns local
-        coEvery { transactionLocalDataSource.getByAccountId("local-1") } returns emptyList()
+        coEvery { transactionLocalDataSource.hasTransactions("local-1") } returns false
         val updated = slot<AccountEntity>()
         coEvery { localDataSource.update(capture(updated)) } returns Unit
 
@@ -573,6 +573,7 @@ class AccountRepositoryImplTest {
         assertThat(result).isEqualTo(DomainResult.Success(Unit))
         assertThat(updated.captured.syncStatus).isEqualTo(SyncStatus.PENDING_DELETE)
         assertThat(updated.captured.status).isEqualTo(AccountStatus.Active.name)
+        coVerify(exactly = 0) { transactionLocalDataSource.getByAccountId(any()) }
         coVerify(exactly = 1) {
             outboxEnqueuer.enqueue(
                 entityType = OutboxEntityType.ACCOUNT,
@@ -589,8 +590,7 @@ class AccountRepositoryImplTest {
     fun `delete sets Deleted status via syncDelete when it has transactions`() = runTest {
         val local = entity(serverId = "server-1")
         coEvery { localDataSource.getByLocalId("local-1") } returns local
-        coEvery { transactionLocalDataSource.getByAccountId("local-1") } returns
-            listOf(mockk<TransactionEntity>())
+        coEvery { transactionLocalDataSource.hasTransactions("local-1") } returns true
         val updated = slot<AccountEntity>()
         coEvery { localDataSource.update(capture(updated)) } returns Unit
 
@@ -599,6 +599,7 @@ class AccountRepositoryImplTest {
         assertThat(result).isEqualTo(DomainResult.Success(Unit))
         assertThat(updated.captured.status).isEqualTo(AccountStatus.Deleted.name)
         assertThat(updated.captured.syncStatus).isEqualTo(SyncStatus.PENDING_DELETE)
+        coVerify(exactly = 0) { transactionLocalDataSource.getByAccountId(any()) }
         // Архивация уходит тем же DELETE — отдельного обновления на сервер быть не должно
         coVerify(exactly = 1) {
             outboxEnqueuer.enqueue(
@@ -619,13 +620,15 @@ class AccountRepositoryImplTest {
     fun `delete returns Failure when transaction lookup fails`() = runTest {
         val boom = IllegalStateException("db")
         coEvery { localDataSource.getByLocalId("local-1") } returns entity()
-        coEvery { transactionLocalDataSource.getByAccountId("local-1") } throws boom
+        coEvery { transactionLocalDataSource.hasTransactions("local-1") } throws boom
 
         val result = repository.delete("local-1")
 
         assertThat(result).isEqualTo(DomainResult.Failure(DomainError.Unknown(boom)))
         assertThat(appCoroutineContext.launchCount).isZero()
+        coVerify(exactly = 0) { transactionLocalDataSource.getByAccountId(any()) }
         coVerify(exactly = 0) { localDataSource.update(any()) }
+        coVerify { outboxEnqueuer wasNot Called }
     }
 
     @Test

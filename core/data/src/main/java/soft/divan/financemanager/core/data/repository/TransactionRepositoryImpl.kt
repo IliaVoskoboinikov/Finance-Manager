@@ -307,7 +307,7 @@ class TransactionRepositoryImpl @Inject constructor(
      */
     override suspend fun hasTransactions(accountId: String): DomainResult<Boolean> {
         return safeDbCall(errorLogger) {
-            localDataSource.getByAccountId(accountId).isNotEmpty()
+            localDataSource.hasTransactions(accountId)
         }
     }
 

@@ -153,6 +153,32 @@ class TransactionDaoTest : RoomDaoTest() {
     }
 
     @Test
+    fun `hasTransactions returns false for an empty table`() = runTest {
+        assertThat(dao.hasTransactions("acc-1")).isFalse()
+    }
+
+    @Test
+    fun `hasTransactions returns true for a transaction on the account`() = runTest {
+        dao.insert(entity("t1", accountLocalId = "acc-1"))
+
+        assertThat(dao.hasTransactions("acc-1")).isTrue()
+    }
+
+    @Test
+    fun `hasTransactions ignores transactions on other accounts`() = runTest {
+        dao.insert(entity("t1", accountLocalId = "acc-2"))
+
+        assertThat(dao.hasTransactions("acc-1")).isFalse()
+    }
+
+    @Test
+    fun `hasTransactions includes the only transaction marked PENDING_DELETE`() = runTest {
+        dao.insert(entity("t1", syncStatus = SyncStatus.PENDING_DELETE))
+
+        assertThat(dao.hasTransactions("acc-1")).isTrue()
+    }
+
+    @Test
     fun `getPendingSync returns everything except SYNCED`() = runTest {
         dao.insert(entity("t1", syncStatus = SyncStatus.SYNCED))
         dao.insert(entity("t2", syncStatus = SyncStatus.PENDING_CREATE))
