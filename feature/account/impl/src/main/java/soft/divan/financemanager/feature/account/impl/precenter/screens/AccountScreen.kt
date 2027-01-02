@@ -182,7 +182,10 @@ fun AccountContent(
     ) { paddingValues ->
         Box(modifier = Modifier.padding(paddingValues)) {
             when (uiState) {
-                is AccountUiState.Error -> ErrorContent(onClick = actions.onRetry)
+                is AccountUiState.Error -> ErrorContent(
+                    messageResId = uiState.message,
+                    onClick = actions.onRetry
+                )
 
                 is AccountUiState.Loading -> LoadingProgressBar()
 
