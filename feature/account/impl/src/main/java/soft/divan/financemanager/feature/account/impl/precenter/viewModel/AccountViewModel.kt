@@ -139,7 +139,7 @@ class AccountViewModel @AssistedInject constructor(
                         }
                     }
                 },
-                onFailure = { _uiState.update { AccountUiState.Error(R.string.error_save) } }
+                onFailure = { _uiState.update { AccountUiState.Error(R.string.error_load_draft) } }
             )
         }
     }
@@ -181,7 +181,7 @@ class AccountViewModel @AssistedInject constructor(
                 )
                 publishSuccess()
             },
-            onFailure = { _uiState.update { AccountUiState.Error(R.string.error_save) } }
+            onFailure = { _uiState.update { AccountUiState.Error(R.string.error_load_account) } }
         )
     }
 

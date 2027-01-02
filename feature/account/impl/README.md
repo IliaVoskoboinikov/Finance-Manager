@@ -6,6 +6,10 @@
 (режимы `AccountMode.Create` / `AccountMode.Edit` — имя, баланс, валюта), а также удаление
 счёта с экрана редактирования.
 
+При ошибке загрузки экран сообщает, что не удалось загрузить счёт или черновик.
+При ошибке сохранения `AccountViewModel` отправляет событие `AccountEvent.ShowError`
+с сообщением об ошибке сохранения счёта или черновика.
+
 Use case-ы модуля: `CreateAccountUseCase`, `UpdateAccountUseCase`, `GetAccountByIdUseCase`,
 `DeleteAccountUseCase`. Удаление — мягкое (offline-first): в data-слое счёт помечается
 `syncStatus = PENDING_DELETE` и не удаляется, пока по нему есть транзакции

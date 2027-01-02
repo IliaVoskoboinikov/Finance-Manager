@@ -470,8 +470,7 @@ class AccountViewModelTest {
         vm.createAccount()
 
         verify(exactly = 1) { hapticsManager.perform(HapticType.ERROR) }
-        assertThat(events).hasSize(1)
-        assertThat(events.first()).isInstanceOf(AccountEvent.ShowError::class.java)
+        assertThat(events).containsExactly(AccountEvent.ShowError(R.string.error_save))
         assertThat(vm.uiState.value).isInstanceOf(AccountUiState.Success::class.java)
 
         job.cancel()
@@ -526,7 +525,30 @@ class AccountViewModelTest {
         val vm = editModeViewModel()
         val job = subscribe(vm)
 
-        assertThat(vm.uiState.value).isInstanceOf(AccountUiState.Error::class.java)
+        assertThat(vm.uiState.value).isEqualTo(AccountUiState.Error(R.string.error_load_account))
+
+        job.cancel()
+    }
+
+    @Test
+    fun `create mode shows error when draft read fails`() = runTest {
+        coEvery { drafts.read(any()) } returns DomainResult.Failure(DomainError.Unknown(null))
+        val vm = createModeViewModel()
+        val job = subscribe(vm)
+
+        assertThat(vm.uiState.value).isEqualTo(AccountUiState.Error(R.string.error_load_draft))
+
+        job.cancel()
+    }
+
+    @Test
+    fun `edit mode shows error and skips account load when draft read fails`() = runTest {
+        coEvery { drafts.read(any()) } returns DomainResult.Failure(DomainError.Unknown(null))
+        val vm = editModeViewModel()
+        val job = subscribe(vm)
+
+        assertThat(vm.uiState.value).isEqualTo(AccountUiState.Error(R.string.error_load_draft))
+        coVerify(exactly = 0) { getAccountByIdUseCase(any()) }
 
         job.cancel()
     }
